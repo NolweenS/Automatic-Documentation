@@ -1,0 +1,14 @@
+# Gegenereerde rapporten en snapshots (bevatten gegevens uit het lab)
+output/
+snapshots/
+*.html
+
+# Logbestanden
+*.log
+
+# Editor-bestanden
+.vscode/
+
+# Lokale instellingen van AI-tools (Claude Code)
+.claude/
+CLAUDE.local.md

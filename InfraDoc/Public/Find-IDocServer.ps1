@@ -50,10 +50,8 @@ function Find-IDocServer {
     )
 
     # Controle vooraf: zonder de ActiveDirectory-module kan deze functie niets.
-    # Liever een duidelijke melding dan een onbegrijpelijke fout later.
-    if (-not (Get-Command -Name Get-ADComputer -ErrorAction SilentlyContinue)) {
-        throw 'De ActiveDirectory-module is niet beschikbaar. Installeer RSAT, of geef servers zelf op, bv.: Get-IDocSystemInfo -ComputerName FS01, SRV01'
-    }
+    # De hulpfunctie uit Private stopt met een duidelijke melding.
+    Assert-IDocADModule -Hint 'Geef servers zelf op, bv.: Get-IDocSystemInfo -ComputerName FS01, SRV01'
 
     # De AD-filter: enkel computers met 'Server' in het besturingssysteem.
     $filter = "OperatingSystem -like '*Server*'"

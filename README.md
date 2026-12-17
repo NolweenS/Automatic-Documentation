@@ -1,2 +1,322 @@
-# Automatic-Documentation
-PowerShell-module die een Windows-omgeving automatisch documenteert, met waarschuwingen en change tracking
+# InfraDoc
+
+**Automatische documentatie van een Windows-netwerk, met PowerShell.**
+
+InfraDoc is een PowerShell-module die een Windows-omgeving automatisch inventariseert. Met één commando zoekt de tool alle servers in Active Directory, verzamelt per server de belangrijkste gegevens, en meldt wat er mis is.
+
+Werkstuk voor het vak *System Automation & Scripting* (Erasmushogeschool Brussel) – Nolween Sine, 2026–2027.
+
+> **Status (17 december 2026):** in ontwikkeling. Het verzamelen van gegevens, het hoofdcommando en de waarschuwingen werken en zijn getest op een labomgeving. Het HTML-rapport, change tracking en parallel scannen volgen. Zie [Stand van zaken](#stand-van-zaken).
+
+---
+
+## Inhoud
+
+- [Het probleem](#het-probleem)
+- [Wat InfraDoc doet](#wat-infradoc-doet)
+- [Vereisten](#vereisten)
+- [Installatie](#installatie)
+- [Snelstart](#snelstart)
+- [Functies](#functies)
+- [Configbestand](#configbestand)
+- [Waarschuwingen](#waarschuwingen)
+- [Structuur van het project](#structuur-van-het-project)
+- [Tests](#tests)
+- [Labomgeving](#labomgeving)
+- [Analyse (SWOT)](#analyse-swot)
+- [Ontwerpkeuzes](#ontwerpkeuzes)
+- [Geleerd onderweg](#geleerd-onderweg)
+- [Beperkingen](#beperkingen)
+- [Stand van zaken](#stand-van-zaken)
+- [Gebruik van AI](#gebruik-van-ai)
+- [Bronnen](#bronnen)
+
+---
+
+## Het probleem
+
+Een externe IT-partner die bij een KMO of school begint, treft vaak een omgeving aan die nergens gedocumenteerd is. Niemand weet nog precies welke servers er zijn, welke rollen ze draaien, welke shares er bestaan of welk personeel in welke groep zit. Een handleiding opstellen kost uren, en ze is verouderd zodra iemand iets wijzigt. In een omgeving met tientallen servers en honderden gebruikers is dat met de hand niet meer haalbaar.
+
+## Wat InfraDoc doet
+
+InfraDoc beantwoordt drie vragen:
+
+1. **Wat is er?** Alle servers in het domein, met hun systeem, schijven, netwerk, rollen, shares en printers, en alle gebruikers en groepen in Active Directory.
+2. **Wat is er mis?** Waarschuwingen voor risico's en problemen, zoals een bijna volle schijf of een share waar iedereen alles mag.
+3. **Wat is er veranderd?** Een vergelijking met de vorige run *(nog in ontwikkeling)*.
+
+De gebruiker hoeft niet te weten welke servers er zijn: InfraDoc vraagt het zelf aan Active Directory.
+
+## Vereisten
+
+- **PowerShell 5.1** (standaard op Windows Server) of **PowerShell 7**
+- **ActiveDirectory-module** (RSAT) voor het zoeken van servers en het AD-overzicht. Op een domeincontroller is die er al.
+- **PowerShell Remoting (WinRM)** naar de servers. Op Windows Server staat dat standaard aan.
+- Een account met **beheerdersrechten** op de servers en leesrechten in Active Directory
+- Voor de tests: **Pester 5** of hoger, en **PSScriptAnalyzer**
+
+## Installatie
+
+1. Download of kloon de repo:
+   ```powershell
+   git clone https://github.com/NolweenS/Automatic-Documentation.git
+   ```
+2. Kopieer de map `InfraDoc` naar de computer van waaruit je wilt documenteren, bv. een domeincontroller of beheerserver.
+3. Gekopieerd van een andere computer? Haal dan de markering "van het internet" weg:
+   ```powershell
+   Get-ChildItem .\InfraDoc -Recurse | Unblock-File
+   ```
+4. Laad de module:
+   ```powershell
+   Import-Module .\InfraDoc -Force
+   ```
+
+## Snelstart
+
+**Alles documenteren in één commando:**
+
+```powershell
+$doc = Invoke-IDocDocumentation -Verbose
+```
+
+InfraDoc zoekt alle servers in AD, controleert of ze bereikbaar zijn, verzamelt alle gegevens en berekent de waarschuwingen. Een voortgangsbalk toont waar de tool mee bezig is, en elke stap komt in een logbestand.
+
+**Het resultaat bekijken:**
+
+```powershell
+$doc.Servers  | Format-Table                                  # welke servers, en hun status
+$doc.Warnings | Format-Table Severity, ComputerName, Message -Wrap   # wat er mis is
+$doc.Disks    | Format-Table ComputerName, Drive, SizeGB, FreePercent
+$doc.Shares   | Format-Table ComputerName, Share, EveryoneRight
+```
+
+**Enkel bepaalde servers:**
+
+```powershell
+Invoke-IDocDocumentation -ComputerName FS01, SRV01
+```
+
+**Help:** elke functie heeft uitleg en voorbeelden.
+
+```powershell
+Get-Help Invoke-IDocDocumentation -Full
+Get-Help Get-IDocShareInfo -Examples
+```
+
+## Functies
+
+### Hoofdcommando
+
+| Functie | Wat ze doet |
+|---|---|
+| `Invoke-IDocDocumentation` | Leest het configbestand, bepaalt de servers, controleert de bereikbaarheid, roept alle collectors aan, haalt het AD-overzicht op en berekent de waarschuwingen. Geeft alles terug in één object. |
+
+Het resultaat bevat: `GeneratedAt`, `Config`, `Servers`, `SystemInfo`, `Disks`, `Network`, `Roles`, `Shares`, `Printers`, `ADUsers`, `ADGroups` en `Warnings`.
+
+### Servers vinden
+
+| Functie | Wat ze doet |
+|---|---|
+| `Find-IDocServer` | Zoekt alle Windows Servers in Active Directory, met hun IP-adres en het aantal dagen sinds hun laatste aanmelding bij het domein |
+
+### Collectors (gegevens per server)
+
+Elke collector aanvaardt een of meer servers (`-ComputerName`, ook via de pipeline), en geeft voor een onbereikbare server een object met de status `Onbereikbaar` in plaats van te crashen.
+
+| Functie | Wat ze verzamelt |
+|---|---|
+| `Get-IDocSystemInfo` | Besturingssysteem, versie, laatste herstart, domein, processor, geheugen |
+| `Get-IDocDiskInfo` | Lokale schijven, grootte, vrije ruimte in GB en % |
+| `Get-IDocNetworkInfo` | IPv4-adres, subnetmasker, gateway, DNS-servers, DHCP, MAC-adres |
+| `Get-IDocRoleInfo` | Geïnstalleerde rollen en onderdelen, met het onderscheid tussen hoofdrol en onderdeel |
+| `Get-IDocShareInfo` | Shares (zonder verborgen beheershares), hun rechten, het type (map of printer) en het recht van Everyone |
+| `Get-IDocPrinterInfo` | Printers, stuurprogramma, poort, of ze gedeeld zijn, en hun status |
+
+Voorbeeld: `Find-IDocServer | Get-IDocDiskInfo | Where-Object FreePercent -lt 10`
+
+### Active Directory
+
+| Functie | Wat ze verzamelt |
+|---|---|
+| `Get-IDocADUserInfo` | Gebruikers, hun OU, of ze ingeschakeld zijn, laatste aanmelding, groepen |
+| `Get-IDocADGroupInfo` | Groepen, hun leden en de leden die uitgeschakeld zijn |
+
+Voorbeeld: `Get-IDocADUserInfo | Group-Object OU` toont de OU-structuur.
+
+### Waarschuwingen
+
+| Functie | Wat ze doet |
+|---|---|
+| `Get-IDocWarning` | Voert alle waarschuwingsregels uit op het resultaat van `Invoke-IDocDocumentation`, de ernstigste eerst |
+
+## Configbestand
+
+Alle instellingen staan in `InfraDoc\InfraDoc.config.psd1`, niet in de code. Ontbreekt een instelling, dan geldt de standaardwaarde. Een onbekende instelling (bv. een typfout) geeft een waarschuwing; een ongeldige waarde stopt de tool met een duidelijke melding.
+
+| Instelling | Standaard | Betekenis |
+|---|---|---|
+| `OutputPath` | `C:\InfraDoc\Output` | Map voor het rapport |
+| `SnapshotPath` | `C:\InfraDoc\Snapshots` | Map voor de snapshots (change tracking) |
+| `LogPath` | `C:\InfraDoc\Logs` | Map voor het logbestand (een bestand per dag) |
+| `ComputerName` | leeg | Leeg = alle servers uit AD; ingevuld = enkel deze servers |
+| `SearchBase` | leeg | Enkel servers zoeken in deze OU |
+| `ThrottleLimit` | `10` | Hoeveel servers tegelijk *(voor parallel scannen)* |
+| `DiskFreePercentWarning` | `10` | Waarschuwing onder dit percentage vrije ruimte |
+| `StaleLogonDays` | `90` | Na zoveel dagen zonder aanmelding: mogelijk verouderd account |
+| `HideFeatures` | standaardonderdelen | Rollen die het rapport verbergt (Windows PowerShell, Defender, ...) |
+| `HidePrinters` | standaardprinters | Printers die het rapport verbergt (Microsoft Print to PDF, ...) |
+| `IgnoreAccounts` | `Guest`, `krbtgt` | Ingebouwde accounts die de waarschuwingen overslaan |
+
+Een ander configbestand gebruiken: `Invoke-IDocDocumentation -ConfigPath C:\pad\naar\config.psd1`
+
+## Waarschuwingen
+
+Elke waarschuwing is een aparte regel. Een nieuwe controle toevoegen = een nieuwe functie in `Private` en een regel in de lijst van `Get-IDocWarning`.
+
+| Regel | Ernst | Wanneer |
+|---|---|---|
+| Schijfruimte | Hoog | Vrije ruimte lager dan `DiskFreePercentWarning` |
+| Shares | Hoog | Everyone heeft Change of Full op een map. Everyone: Read (zoals op SYSVOL) en printershares zijn normaal en geven geen waarschuwing. |
+| Active Directory | Middel | Een uitgeschakeld account zit nog in een groep (behalve `IgnoreAccounts`) |
+| Servers | Middel / Laag | Een server is onbereikbaar (Middel), of meldde zich al lang niet meer aan (Laag: mogelijk verouderd account) |
+
+Elke waarschuwing heeft dezelfde eigenschappen: `Severity`, `Category`, `ComputerName`, `Subject`, `Message` en `Advice` (wat je eraan kunt doen).
+
+## Structuur van het project
+
+```
+Automatic-Documentation\
+├─ InfraDoc\                       de module
+│  ├─ InfraDoc.psd1                manifest
+│  ├─ InfraDoc.psm1                laadt alle functies uit Public en Private
+│  ├─ InfraDoc.config.psd1         configbestand
+│  ├─ Public\                      functies voor de gebruiker
+│  └─ Private\                     interne hulpfuncties en waarschuwingsregels
+├─ tests\                          Pester-tests, een bestand per functie
+├─ Lab\
+│  └─ New-LabTestData.ps1          maakt testdata aan in het lab
+└─ docs\
+   ├─ voorstel.md                  goedgekeurd projectvoorstel
+   └─ stand-van-zaken.md           stand van zaken voor het coachingmoment (16 december)
+```
+
+- **Public / Private:** enkel de functies in `Public` staan in `FunctionsToExport` en zijn zichtbaar voor de gebruiker. `Private` bevat de hulpfuncties (`New-IDocCimParameter`, `Assert-IDocADModule`, `Get-IDocConfig`, `Write-IDocLog`) en de waarschuwingsregels.
+- **Elke functie in een eigen bestand.** De `.psm1` laadt ze automatisch: een nieuwe functie toevoegen vraagt geen aanpassing aan de `.psm1`.
+- **Prefix `IDoc`** in alle functienamen, om naamconflicten met andere modules te vermijden. `AD` viel af, omdat de ActiveDirectory-module die al gebruikt.
+
+## Tests
+
+```powershell
+Invoke-Pester .\tests -Output Detailed
+Invoke-ScriptAnalyzer -Path .\InfraDoc -Recurse
+```
+
+- **Ruim 100 Pester-tests**, allemaal groen. PSScriptAnalyzer vindt niets (met een paar gedocumenteerde uitzonderingen, telkens met de reden in de code).
+- **Mocks** vervangen `Get-CimInstance`, de SMB- en AD-commando's door nepdata, zodat de tests ook zonder lab draaien. Voor de AD-commando's maken de tests een **stub** aan, omdat Pester geen commando kan mocken dat niet bestaat.
+- De tests controleren niet enkel het normale geval, maar ook **wat er misgaat**: een offline server, foute invoer, een kapot configbestand, AD dat niet bereikbaar is.
+- Elke functie is ook getest in **PowerShell 5.1** en op de **labomgeving**.
+
+## Labomgeving
+
+Het lab draait in **Azure for Students**, in de regio Poland Central.
+
+| Server | Rol | Privé-IP |
+|---|---|---|
+| DC01 | Domeincontroller en DNS voor `lab.local` | 172.16.0.4 |
+| FS01 | Fileserver, met een dataschijf van 32 GB (F:) | 172.16.1.4 |
+| SRV01 | Webserver (IIS) en printserver | 172.16.1.5 |
+
+Alle servers: Windows Server 2025 Datacenter, 2 vCPU en 4 GB RAM.
+
+- **Beveiliging:** enkel DC01 heeft een publiek IP, en RDP staat enkel open voor mijn eigen IP-adres. FS01 en SRV01 bereik ik via DC01 (jump host).
+- **Testdata:** het script `Lab/New-LabTestData.ps1` maakt OU's, groepen, vijf testgebruikers en shares aan, met **twee bewuste fouten** om de waarschuwingen te testen: een uitgeschakeld account dat nog in een groep zit (jan.willems in GRP_HR), en een share waar Everyone alles mag (Publiek).
+- **Kosten:** Azure for Students geeft $100 tegoed. Auto-shutdown werkt niet in Poland Central, dus de VM's worden na elke werksessie gestopt via de portal. Een budgetalarm waarschuwt bij $25.
+
+## Analyse (SWOT)
+
+| | |
+|---|---|
+| **Sterktes** | Windows stelt bijna alle info beschikbaar via CIM en de ActiveDirectory-module, zonder extra software op de servers. PowerShell Remoting staat standaard aan op Windows Server. De basis van Windows Server en AD ken ik uit vorige vakken. |
+| **Zwaktes** | Geen centrale documentatie; kennis zit in de hoofden van mensen. Handmatige documentatie veroudert snel. Fouten zoals te ruime rechten of vergeten accounts blijven onopgemerkt. |
+| **Kansen** | Snellere overdracht naar een nieuwe IT-partner. Audits en GDPR: aantonen wie toegang heeft tot welke gegevens. Wijzigingen opsporen door runs te vergelijken. |
+| **Bedreigingen** | Zie de tabel hieronder. |
+
+| Bedreiging | Hoe InfraDoc ermee omgaat |
+|---|---|
+| Onbereikbare servers | Vooraf testen met `Test-WSMan`; de server wordt overgeslagen en gemarkeerd als `Onbereikbaar` of `Mogelijk verouderd account` |
+| Ontbrekende rechten of modules | Duidelijke melding van wat ontbreekt (bv. RSAT); de rest van de documentatie loopt verder |
+| PowerShell 5.1 versus 7 | Code geschreven voor 5.1, getest in beide versies; bestanden met accenten als UTF-8 met BOM |
+| Gevoelige info in het rapport | Nooit wachtwoorden verzamelen; rapporten, snapshots en logs staan in `.gitignore` |
+| Veel servers maken de scan traag | Gemeten op het lab: de rollen duren ongeveer 27 seconden per server. Parallel scannen volgt. |
+| Valse alarmen | Standaardinstellingen (SYSVOL, printershares, Guest, krbtgt) worden herkend en overgeslagen |
+
+## Ontwerpkeuzes
+
+Voorlopige keuzes; de vergelijkende design-tests per onderdeel worden nog uitgevoerd en hier gedocumenteerd.
+
+| Onderdeel | Gekozen | Alternatief | Waarom |
+|---|---|---|---|
+| Servers vinden | `Get-ADComputer` | handmatige lijst | Vindt ook servers die niemand kent; een lijst opgeven blijft mogelijk |
+| Info ophalen | `Get-CimInstance` | `Get-WmiObject` | `Get-WmiObject` bestaat niet meer in PowerShell 7 |
+| Configbestand | `.psd1` | JSON | Commentaar toegelaten; `Import-PowerShellDataFile` voert geen code uit |
+| Rollen | `Win32_ServerFeature` (CIM) | `Get-WindowsFeature` | Werkt op afstand via CIM, zoals de andere collectors |
+| Shares | `Get-SmbShare` + zelf filteren | `Get-SmbShare -Special $false` | De tweede geeft een fout op een server zonder gewone shares |
+| Rapport | `ConvertTo-Html` + CSS | PSWriteHTML | Ingebouwd, geen extra installatie; PSWriteHTML is een mogelijke extra |
+| Parallel scannen | *nog te testen* | `Invoke-Command`, `Start-Job`, `ForEach-Object -Parallel` | Design-test op het lab volgt |
+
+## Geleerd onderweg
+
+- **Het lab vindt fouten die mocks niet vinden.** Mocks testen de code tegen mijn veronderstellingen; een echte omgeving test de veronderstellingen zelf. Voorbeelden: `Get-SmbShare -Special $false` gaf een fout op SRV01 (geen gewone shares), Everyone: Read op SYSVOL, de printershare, en de ruwe XML in de foutmelding van `Test-WSMan`. Voor elke fout kwam er een test bij.
+- **`@($null)` is geen lege lijst.** Als AD geen servers vindt, geeft `@($found.Name)` een lijst met een leeg element. Oplossing: `@($found | ForEach-Object { $_.Name })`.
+- **PowerShell 5.1 en tekenset:** bestanden met é of ï moeten als UTF-8 met BOM opgeslagen worden.
+- **Een oude versie in het geheugen:** na een update werkt de nieuwe code pas zeker in een nieuw PowerShell-venster.
+- **Azure for Students:** maar vijf regio's toegestaan (te vinden via Policy → Affectations), en niet elke VM-grootte is overal beschikbaar.
+- **De tool vond een echt risico op mijn eigen pc:** een share `Users` met Everyone: Full, die ik daarna verwijderd heb.
+
+## Beperkingen
+
+- De Everyone-controle zoekt naar de accountnaam `Everyone`. Op een Windows in een andere taal heet die groep anders (bv. `Iedereen`).
+- InfraDoc vindt enkel servers die lid zijn van het domein. Toestellen buiten het domein (een NAS, een Linux-server) vallen erbuiten.
+- De rechten van shares worden getoond, maar nog niet de NTFS-rechten op de mappen zelf.
+- De servers worden voorlopig een na een gescand.
+
+## Stand van zaken
+
+| Onderdeel | Status |
+|---|---|
+| Modulestructuur, manifest, configbestand, logging | ✅ Klaar |
+| Labomgeving met testdata | ✅ Klaar |
+| Servers vinden via AD, `-ComputerName`, configbestand | ✅ Klaar |
+| Collectors: systeem, schijven, netwerk, rollen, shares, printers | ✅ Klaar |
+| AD-overzicht: gebruikers, OU's, groepen | ✅ Klaar |
+| Hoofdcommando `Invoke-IDocDocumentation` | ✅ Klaar |
+| Waarschuwingen | ✅ Klaar |
+| HTML-rapport | ⬜ Volgende stap |
+| Change tracking (JSON-snapshots) | ⬜ Gepland |
+| Parallel scannen en `-Credential` | ⬜ Gepland |
+| Design-tests documenteren | ⬜ Gepland |
+
+De stand van zaken zoals voorgesteld op het coachingmoment van 16 december staat in [docs/stand-van-zaken.md](docs/stand-van-zaken.md). De tabel hierboven is de huidige stand.
+
+**Werkwijze in Git:** een branch per fase (`Phase1/setup`, `Phase2/module-structuur`, `Phase3/collectors`, `Phase4/Hoofdcommando`, ...), die via een pull request naar `main` gaat als alle tests groen zijn.
+
+**Mogelijke extra's na het MVP:** interactieve tabellen met PSWriteHTML, een wekelijkse geplande taak, een CI-pipeline met GitHub Actions, NTFS-rechten, een netwerkscan voor toestellen buiten het domein.
+
+## Gebruik van AI
+
+Ik heb AI (Claude) gebruikt om ideeën te brainstormen, uitleg te krijgen over nieuwe technieken, het voorstel te structureren en als ondersteuning bij het schrijven en debuggen van code. In VS Code gebruik ik Claude Code, dat onder meer fouten opspoorde (zoals de `@($null)`-bug en de XML-foutmelding van `Test-WSMan`). GitHub Copilot stelde een deel van de commitberichten voor.
+
+Elke stap, elk stuk code en de reden achter elke keuze heb ik bijgehouden in een werklogboek, zodat ik alles kan uitleggen.
+
+## Bronnen
+
+- Microsoft. *Get-CimInstance*. https://learn.microsoft.com/powershell/module/cimcmdlets/get-ciminstance
+- Microsoft. *Invoke-Command*. https://learn.microsoft.com/powershell/module/microsoft.powershell.core/invoke-command
+- Microsoft. *Get-ADComputer*. https://learn.microsoft.com/powershell/module/activedirectory/get-adcomputer
+- Microsoft. *Get-SmbShareAccess*. https://learn.microsoft.com/powershell/module/smbshare/get-smbshareaccess
+- Microsoft. *Import-PowerShellDataFile*. https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/import-powershelldatafile
+- Microsoft. *ConvertTo-Html*. https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/convertto-html
+- Microsoft. *about_Comment_Based_Help*. https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
+- Microsoft. *Approved Verbs for PowerShell Commands*. https://learn.microsoft.com/powershell/scripting/developer/cmdlet/approved-verbs-for-windows-powershell-commands
+- Pester. *Quick Start* en *Mocking*. https://pester.dev/docs/quick-start, https://pester.dev/docs/usage/mocking
+- PowerShell. *PSScriptAnalyzer*. https://github.com/PowerShell/PSScriptAnalyzer

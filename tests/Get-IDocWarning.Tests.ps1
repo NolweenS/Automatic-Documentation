@@ -35,6 +35,8 @@ BeforeAll {
                 [PSCustomObject]@{ ComputerName = 'FS01'; Share = 'HR';      Path = 'F:\Shares\HR';      EveryoneRight = '' }
                 [PSCustomObject]@{ ComputerName = 'FS01'; Share = 'Publiek'; Path = 'F:\Shares\Publiek'; EveryoneRight = 'Full' }
                 [PSCustomObject]@{ ComputerName = 'DC01'; Share = 'SYSVOL';  Path = 'C:\Windows\SYSVOL'; EveryoneRight = 'Read' }
+                # Een gedeelde printer: Everyone: Full is daar normaal (vastgesteld op SRV01).
+                [PSCustomObject]@{ ComputerName = 'SRV01'; Share = 'HP-Boekhouding'; Path = 'HP-Boekhouding,LocalsplOnly'; EveryoneRight = 'Full'; ShareType = 'PrintQueue' }
             )
             ADGroups = @(
                 [PSCustomObject]@{ Name = 'GRP_HR'; DisabledMembers = 'jan.willems' }
@@ -72,6 +74,10 @@ Describe 'Get-IDocWarning' {
 
         It 'waarschuwt niet voor Everyone: Read op SYSVOL' {
             $warnings.Subject | Should -Not -Contain 'SYSVOL'
+        }
+
+        It 'waarschuwt niet voor een printershare' {
+            $warnings.Subject | Should -Not -Contain 'HP-Boekhouding'
         }
 
         It 'waarschuwt voor een uitgeschakeld account in een groep' {

@@ -34,6 +34,14 @@ function Get-IDocShareAccessWarning {
     )
 
     foreach ($share in @($Documentation.Shares)) {
+
+        # Een printershare: Everyone mag standaard afdrukken, dat is geen risico.
+        # Via zo'n share kan niemand bestanden lezen of verwijderen
+        # (vastgesteld op SRV01 in het lab: HP-Boekhouding).
+        if ($share.ShareType -eq 'PrintQueue') {
+            continue
+        }
+
         if ($share.EveryoneRight -match 'Full|Change') {
             [PSCustomObject]@{
                 Severity     = 'Hoog'

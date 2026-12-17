@@ -20,7 +20,7 @@ Describe 'Get-IDocShareInfo' {
                 [PSCustomObject]@{ Name = 'ADMIN$';  Path = 'C:\Windows';        Description = 'Remote Admin'; Special = $true }
                 [PSCustomObject]@{ Name = 'HR';      Path = 'F:\Shares\HR';      Description = '';             Special = $false }
                 [PSCustomObject]@{ Name = 'Publiek'; Path = 'F:\Shares\Publiek'; Description = '';             Special = $false }
-                [PSCustomObject]@{ Name = 'SYSVOL';  Path = 'C:\Windows\SYSVOL'; Description = '';             Special = $false }
+                [PSCustomObject]@{ Name = 'SYSVOL';  Path = 'C:\Windows\SYSVOL'; Description = '';             Special = $false; ShareType = 'FileSystemDirectory' }
             }
 
             # De rechten verschillen per share: -ParameterFilter kiest de juiste mock.
@@ -54,6 +54,10 @@ Describe 'Get-IDocShareInfo' {
 
         It 'herkent een share waar Everyone alles mag' {
             ($result | Where-Object Share -eq 'Publiek').EveryoneRight | Should -Be 'Full'
+        }
+
+        It 'neemt het type van de share over als tekst' {
+            ($result | Where-Object Share -eq 'SYSVOL').ShareType | Should -Be 'FileSystemDirectory'
         }
 
         It 'herkent een share waar Everyone enkel mag lezen' {

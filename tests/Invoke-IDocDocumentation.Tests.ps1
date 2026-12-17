@@ -39,6 +39,9 @@ Describe 'Invoke-IDocDocumentation' {
         }
 
         Mock -ModuleName InfraDoc Find-IDocServer -MockWith { }
+
+        # De waarschuwingen hebben hun eigen tests (Get-IDocWarning.Tests.ps1).
+        Mock -ModuleName InfraDoc Get-IDocWarning -MockWith { }
     }
 
     Context 'Met -ComputerName' {
@@ -128,8 +131,28 @@ Describe 'Invoke-IDocDocumentation' {
             $result.Servers[0].Status | Should -Be 'Onbereikbaar'
         }
 
+        It 'bewaart de foutmelding' {
+            $result.Servers[0].Error | Should -Be 'WinRM cannot complete the operation'
+        }
+
         It 'roept geen enkele collector aan' {
             Should -Invoke -ModuleName InfraDoc Get-IDocSystemInfo -Scope Context -Times 0 -Exactly
+        }
+    }
+
+    Context 'Test-WSMan geeft zijn fout als XML' {
+
+        BeforeAll {
+            # Zo ziet een echte fout van Test-WSMan eruit (vastgesteld op een pc).
+            Mock -ModuleName InfraDoc Test-WSMan -MockWith {
+                throw '<f:WSManFault xmlns:f="http://schemas.microsoft.com/wbem/wsman/1/wsmanfault" Code="2150859193" Machine="pc01"><f:Message>The WinRM client cannot process the request because the server name cannot be resolved. </f:Message></f:WSManFault>'
+            }
+
+            $result = Invoke-IDocDocumentation -ComputerName 'BESTAATNIET01'
+        }
+
+        It 'houdt enkel de leesbare melding over' {
+            $result.Servers[0].Error | Should -Be 'The WinRM client cannot process the request because the server name cannot be resolved.'
         }
     }
 

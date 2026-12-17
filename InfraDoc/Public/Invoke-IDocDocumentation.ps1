@@ -122,6 +122,14 @@ function Invoke-IDocDocumentation {
             catch {
                 $errorText = $_.Exception.Message
 
+                # Test-WSMan geeft zijn fout als XML, bv.
+                # <f:WSManFault ...><f:Message>The WinRM client cannot ...</f:Message></f:WSManFault>.
+                # Enkel de zin tussen <f:Message> en </f:Message> is leesbaar:
+                # die hou ik over. (?s) laat . ook regeleinden meenemen.
+                if ($errorText -match '(?s)<f:Message>(.*?)</f:Message>') {
+                    $errorText = $Matches[1].Trim()
+                }
+
                 # Kent AD deze server, en meldde hij zich al lang niet meer aan?
                 $adInfo = $adServers[$server]
                 if ($adInfo -and $adInfo.DaysSinceLogon -gt $config.StaleLogonDays) {
@@ -201,12 +209,9 @@ function Invoke-IDocDocumentation {
             $data.ADGroups = @()
         }
 
-        Write-Progress -Activity $activity -Completed
-        Write-IDocLog -Message 'Documentatie klaar' -LogPath $logPath
-
         # --- Resultaat -------------------------------------------------------
 
-        [PSCustomObject]@{
+        $result = [PSCustomObject]@{
             GeneratedAt = Get-Date
             Config      = $config
             Servers     = @($serverStatus)
@@ -219,6 +224,20 @@ function Invoke-IDocDocumentation {
             ADUsers     = $data.ADUsers
             ADGroups    = $data.ADGroups
         }
+
+        # --- 6. Waarschuwingen -----------------------------------------------
+
+        # De waarschuwingen berekenen op de verzamelde gegevens en toevoegen aan het resultaat.
+        # Add-Member voegt een eigenschap toe aan een object dat al bestaat.
+        Write-Progress -Activity $activity -Status 'Waarschuwingen controleren' -PercentComplete 95
+        $warnings = @(Get-IDocWarning -Documentation $result)
+        $result | Add-Member -NotePropertyName Warnings -NotePropertyValue $warnings
+        Write-IDocLog -Message "$($warnings.Count) waarschuwingen" -LogPath $logPath
+
+        Write-Progress -Activity $activity -Completed
+        Write-IDocLog -Message 'Documentatie klaar' -LogPath $logPath
+
+        $result
     }
     catch {
         # Een fout die alles stopt (bv. AD niet bereikbaar): eerst loggen,

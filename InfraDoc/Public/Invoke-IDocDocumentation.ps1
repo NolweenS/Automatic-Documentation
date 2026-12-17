@@ -1,0 +1,230 @@
+function Invoke-IDocDocumentation {
+    <#
+    .SYNOPSIS
+        Documenteert een Windows-omgeving: zoekt de servers en verzamelt alle gegevens in een keer.
+
+    .DESCRIPTION
+        Het hoofdcommando van InfraDoc. Het:
+        1. leest het configbestand in;
+        2. bepaalt welke servers gedocumenteerd worden: de opgegeven servers
+           (-ComputerName), anders die uit het configbestand, anders automatisch
+           alle servers uit Active Directory;
+        3. controleert per server of hij bereikbaar is. Een onbereikbare server
+           wordt overgeslagen en gemarkeerd als 'Onbereikbaar', of als
+           'Mogelijk verouderd account' als hij zich al lang niet meer aanmeldde;
+        4. roept alle collectors aan voor de bereikbare servers;
+        5. haalt de gebruikers en groepen uit Active Directory, als de
+           ActiveDirectory-module beschikbaar is.
+        Alles komt samen in een object, dat het rapport later gebruikt.
+        De stappen verschijnen in een voortgangsbalk en in het logbestand.
+
+    .PARAMETER ComputerName
+        Optioneel: enkel deze servers documenteren.
+
+    .PARAMETER ConfigPath
+        Optioneel: een ander configbestand gebruiken.
+
+    .EXAMPLE
+        Invoke-IDocDocumentation
+
+        Zoekt alle servers in AD en documenteert ze.
+
+    .EXAMPLE
+        $doc = Invoke-IDocDocumentation -ComputerName FS01, SRV01
+        $doc.Disks | Format-Table
+
+        Documenteert enkel FS01 en SRV01, en toont daarna hun schijven.
+
+    .OUTPUTS
+        PSCustomObject met GeneratedAt, Config, Servers, SystemInfo, Disks,
+        Network, Roles, Shares, Printers, ADUsers en ADGroups.
+    #>
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [ValidateNotNullOrEmpty()]
+        [string[]]$ComputerName,
+
+        [ValidateNotNullOrEmpty()]
+        [string]$ConfigPath
+    )
+
+    # --- 1. Configbestand ----------------------------------------------------
+
+    if ($ConfigPath) {
+        $config = Get-IDocConfig -Path $ConfigPath
+    }
+    else {
+        $config = Get-IDocConfig
+    }
+
+    $logPath = $config.LogPath
+    Write-IDocLog -Message 'Documentatie gestart' -LogPath $logPath
+
+    $activity = 'InfraDoc: documentatie'
+
+    try {
+        # --- 2. Welke servers? -----------------------------------------------
+
+        Write-Progress -Activity $activity -Status 'Servers bepalen' -PercentComplete 0
+
+        # Info uit AD per server (voor DaysSinceLogon); blijft leeg als de
+        # servers zelf opgegeven worden.
+        $adServers = @{}
+
+        if ($ComputerName) {
+            $servers = $ComputerName
+            Write-IDocLog -Message "Opgegeven servers: $($servers -join ', ')" -LogPath $logPath
+        }
+        elseif ($config.ComputerName.Count -gt 0) {
+            $servers = $config.ComputerName
+            Write-IDocLog -Message "Servers uit het configbestand: $($servers -join ', ')" -LogPath $logPath
+        }
+        else {
+            $findParams = @{}
+            if ($config.SearchBase) {
+                $findParams.SearchBase = $config.SearchBase
+            }
+            $found = Find-IDocServer @findParams
+            foreach ($server in $found) {
+                $adServers[$server.Name] = $server
+            }
+            # Niet @($found.Name): vindt AD niets, dan is $found leeg en geeft
+            # @($found.Name) een lijst met een leeg element in plaats van een
+            # lege lijst. ForEach-Object geeft bij niets ook echt niets terug.
+            $servers = @($found | ForEach-Object { $_.Name })
+
+            if ($servers.Count -eq 0) {
+                Write-Warning 'Geen servers gevonden in Active Directory. Controleer SearchBase in het configbestand, of geef servers zelf op met -ComputerName.'
+                Write-IDocLog -Message 'Geen servers gevonden in AD' -Level WARNING -LogPath $logPath
+            }
+            else {
+                Write-IDocLog -Message "Servers gevonden in AD: $($servers -join ', ')" -LogPath $logPath
+            }
+        }
+
+        # --- 3. Bereikbaarheid -----------------------------------------------
+
+        Write-Progress -Activity $activity -Status 'Bereikbaarheid controleren' -PercentComplete 10
+
+        $serverStatus = foreach ($server in $servers) {
+
+            # Voor de eigen computer is geen WinRM nodig: geen test.
+            $isRemote = (New-IDocCimParameter -ComputerName $server).ContainsKey('ComputerName')
+
+            try {
+                if ($isRemote) {
+                    Test-WSMan -ComputerName $server -ErrorAction Stop | Out-Null
+                }
+                $status = 'OK'
+                $errorText = $null
+            }
+            catch {
+                $errorText = $_.Exception.Message
+
+                # Kent AD deze server, en meldde hij zich al lang niet meer aan?
+                $adInfo = $adServers[$server]
+                if ($adInfo -and $adInfo.DaysSinceLogon -gt $config.StaleLogonDays) {
+                    $status = 'Mogelijk verouderd account'
+                }
+                else {
+                    $status = 'Onbereikbaar'
+                }
+                Write-IDocLog -Message "$server is niet bereikbaar ($status): $errorText" -Level WARNING -LogPath $logPath
+            }
+
+            [PSCustomObject]@{
+                Name   = $server
+                Status = $status
+                Error  = $errorText
+            }
+        }
+
+        $reachable = @($serverStatus | Where-Object Status -eq 'OK' | Select-Object -ExpandProperty Name)
+        Write-IDocLog -Message "$($reachable.Count) van de $(@($servers).Count) servers bereikbaar" -LogPath $logPath
+
+        # --- 4. Collectors ---------------------------------------------------
+
+        # Een lijst van stappen: naam voor de voortgangsbalk, naam van de
+        # eigenschap in het resultaat, en de functie die aangeroepen wordt.
+        $steps = @(
+            @{ Status = 'Systeeminfo ophalen';  Key = 'SystemInfo'; Command = 'Get-IDocSystemInfo' }
+            @{ Status = 'Schijven ophalen';     Key = 'Disks';      Command = 'Get-IDocDiskInfo' }
+            @{ Status = 'Netwerk ophalen';      Key = 'Network';    Command = 'Get-IDocNetworkInfo' }
+            @{ Status = 'Rollen ophalen';       Key = 'Roles';      Command = 'Get-IDocRoleInfo' }
+            @{ Status = 'Shares ophalen';       Key = 'Shares';     Command = 'Get-IDocShareInfo' }
+            @{ Status = 'Printers ophalen';     Key = 'Printers';   Command = 'Get-IDocPrinterInfo' }
+        )
+
+        $data = [ordered]@{}
+        $stepNumber = 0
+
+        foreach ($step in $steps) {
+            $stepNumber++
+            $percent = 10 + [int](70 * $stepNumber / $steps.Count)
+            Write-Progress -Activity $activity -Status $step.Status -PercentComplete $percent
+
+            if ($reachable.Count -gt 0) {
+                # & roept een functie aan waarvan de naam in een variabele staat.
+                $data[$step.Key] = @(& $step.Command -ComputerName $reachable)
+            }
+            else {
+                $data[$step.Key] = @()
+            }
+            Write-IDocLog -Message "$($step.Status): $($data[$step.Key].Count) resultaten" -LogPath $logPath
+        }
+
+        # --- 5. Active Directory ---------------------------------------------
+
+        Write-Progress -Activity $activity -Status 'Gebruikers en groepen ophalen' -PercentComplete 90
+
+        if (Get-Command -Name Get-ADUser -ErrorAction SilentlyContinue) {
+            try {
+                $data.ADUsers = @(Get-IDocADUserInfo)
+                $data.ADGroups = @(Get-IDocADGroupInfo)
+                Write-IDocLog -Message "AD: $($data.ADUsers.Count) gebruikers, $($data.ADGroups.Count) groepen" -LogPath $logPath
+            }
+            catch {
+                # AD niet bereikbaar: de servers zijn al gedocumenteerd,
+                # dus dit mag de hele documentatie niet stoppen.
+                Write-Warning "Gebruikers en groepen konden niet opgehaald worden: $($_.Exception.Message)"
+                Write-IDocLog -Message "AD mislukt: $($_.Exception.Message)" -Level WARNING -LogPath $logPath
+                $data.ADUsers = @()
+                $data.ADGroups = @()
+            }
+        }
+        else {
+            # Geen AD: de rest van de documentatie is nog altijd bruikbaar.
+            Write-Warning 'De ActiveDirectory-module is niet beschikbaar: gebruikers en groepen worden overgeslagen.'
+            Write-IDocLog -Message 'AD overgeslagen: ActiveDirectory-module niet beschikbaar' -Level WARNING -LogPath $logPath
+            $data.ADUsers = @()
+            $data.ADGroups = @()
+        }
+
+        Write-Progress -Activity $activity -Completed
+        Write-IDocLog -Message 'Documentatie klaar' -LogPath $logPath
+
+        # --- Resultaat -------------------------------------------------------
+
+        [PSCustomObject]@{
+            GeneratedAt = Get-Date
+            Config      = $config
+            Servers     = @($serverStatus)
+            SystemInfo  = $data.SystemInfo
+            Disks       = $data.Disks
+            Network     = $data.Network
+            Roles       = $data.Roles
+            Shares      = $data.Shares
+            Printers    = $data.Printers
+            ADUsers     = $data.ADUsers
+            ADGroups    = $data.ADGroups
+        }
+    }
+    catch {
+        # Een fout die alles stopt (bv. AD niet bereikbaar): eerst loggen,
+        # dan doorgeven aan de gebruiker met throw.
+        Write-IDocLog -Message "Documentatie gestopt: $($_.Exception.Message)" -Level ERROR -LogPath $logPath
+        Write-Progress -Activity $activity -Completed
+        throw
+    }
+}

@@ -31,7 +31,11 @@ function New-IDocCimParameter {
         [string]$ComputerName
     )
 
-    $cimParams = @{ ErrorAction = 'Stop' }
+    # Verbose = $false: -Verbose van de gebruiker wordt anders doorgegeven aan
+    # Get-CimInstance, dat dan zelf meldingen als "Perform operation
+    # 'Enumerate CimInstances'..." toont. Zo verschijnen enkel de meldingen
+    # van InfraDoc zelf.
+    $cimParams = @{ ErrorAction = 'Stop'; Verbose = $false }
 
     if ($ComputerName -ne $env:COMPUTERNAME -and $ComputerName -ne 'localhost') {
         $cimParams.ComputerName = $ComputerName

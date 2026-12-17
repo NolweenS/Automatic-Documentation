@@ -32,7 +32,7 @@ function Get-IDocShareInfo {
 
     .OUTPUTS
         PSCustomObject met ComputerName, Status, Share, Path, Description,
-        Access, EveryoneAccess, EveryoneRight en Error.
+        Access, EveryoneAccess, EveryoneRight, ShareType en Error.
 
     .NOTES
         EveryoneAccess zoekt naar de accountnaam 'Everyone'. Op een Windows
@@ -101,6 +101,9 @@ function Get-IDocShareInfo {
                         # Welk recht Everyone heeft: Read, Change of Full.
                         # Read op SYSVOL en NETLOGON is normaal; Change of Full is een risico.
                         EveryoneRight  = ($everyoneAce | ForEach-Object { "$($_.AccessRight)" }) -join ', '
+                        # FileSystemDirectory = een gewone map, PrintQueue = een gedeelde printer.
+                        # De aanhalingstekens maken er gewone tekst van, makkelijk om te vergelijken.
+                        ShareType      = "$($share.ShareType)"
                         Error          = $null
                     }
                 }
@@ -117,6 +120,7 @@ function Get-IDocShareInfo {
                     Access         = $null
                     EveryoneAccess = $null
                     EveryoneRight  = $null
+                    ShareType      = $null
                     Error          = $_.Exception.Message
                 }
             }

@@ -69,7 +69,7 @@ PowerShellVersion = '5.1'
 # NestedModules = @()
 
 # Functions to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no functions to export.
-FunctionsToExport = @('Get-IDocSystemInfo', 'Get-IDocDiskInfo', 'Get-IDocNetworkInfo', 'Get-IDocRoleInfo', 'Find-IDocServer', 'Get-IDocShareInfo', 'Get-IDocPrinterInfo', 'Get-IDocADUserInfo', 'Get-IDocADGroupInfo')
+FunctionsToExport = @('Get-IDocSystemInfo', 'Get-IDocDiskInfo', 'Get-IDocNetworkInfo', 'Get-IDocRoleInfo', 'Find-IDocServer', 'Get-IDocShareInfo', 'Get-IDocPrinterInfo', 'Get-IDocADUserInfo', 'Get-IDocADGroupInfo', 'Invoke-IDocDocumentation', 'Get-IDocWarning')
 
 # Cmdlets to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no cmdlets to export.
 CmdletsToExport = @()

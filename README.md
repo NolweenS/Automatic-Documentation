@@ -286,7 +286,7 @@ Alle servers: Windows Server 2025 Datacenter, 2 vCPU en 4 GB RAM.
 
 ## Ontwerpkeuzes
 
-Voorlopige keuzes; de vergelijkende design-tests per onderdeel worden nog uitgevoerd en hier gedocumenteerd.
+Een overzicht van de keuzes. Waar een design-test uitgevoerd is, staat die eronder; de andere design-tests volgen.
 
 | Onderdeel | Gekozen | Alternatief | Waarom |
 |---|---|---|---|
@@ -295,8 +295,34 @@ Voorlopige keuzes; de vergelijkende design-tests per onderdeel worden nog uitgev
 | Configbestand | `.psd1` | JSON | Commentaar toegelaten; `Import-PowerShellDataFile` voert geen code uit |
 | Rollen | `Win32_ServerFeature` (CIM) | `Get-WindowsFeature` | Werkt op afstand via CIM, zoals de andere collectors |
 | Shares | `Get-SmbShare` + zelf filteren | `Get-SmbShare -Special $false` | De tweede geeft een fout op een server zonder gewone shares |
-| Rapport | `ConvertTo-Html` + CSS | PSWriteHTML | Ingebouwd, geen extra installatie; PSWriteHTML is een mogelijke extra |
+| Rapport | `ConvertTo-Html` + CSS | PSWriteHTML | Ingebouwd, sneller, klein bestand; zie [de design-test](#design-test-html-rapport) |
 | Parallel scannen | *nog te testen* | `Invoke-Command`, `Start-Job`, `ForEach-Object -Parallel` | Design-test op het lab volgt |
+
+### Design-test: HTML-rapport
+
+Ik vergeleek twee manieren om het rapport te maken, op mijn eigen pc,
+met dezelfde gegevens (`$doc` van Invoke-IDocDocumentation).
+
+| Criterium | ConvertTo-Html + eigen CSS | PSWriteHTML |
+|---|---|---|
+| Installatie nodig | Neen, ingebouwd in PowerShell | Ja, `Install-Module`, per PowerShell-versie (5.1 en 7 gebruiken een andere map) en met internet |
+| Tijd in PowerShell 7 | 31 ms (volledig rapport) | 4 429 ms (één tabel) |
+| Tijd in PowerShell 5.1 | 9 ms (eerste keer 60 ms) | 2 776 ms (één tabel, module al geladen) |
+| Bestandsgrootte | ± 4,7 KB | ± 2,7 MB |
+| Werkt zonder internet | Ja | Ja (alle JavaScript zit in het bestand) |
+| Zoeken, sorteren, exporteren | Neen | Ja (zoekvak, sorteren, Excel, CSV, PDF) |
+| Opbouw van het rapport | volledig zelf bepaald | elke sectie zelf toevoegen |
+
+**Keuze:** ConvertTo-Html met eigen CSS.
+
+**Waarom:** het is ingebouwd, dus een beheerder moet niets installeren op de
+servers. Het werkt meteen in PowerShell 5.1 en 7, is veel sneller en maakt een
+klein bestand. PSWriteHTML heeft handige extra's (zoeken, sorteren,
+exporteren), maar is een extra module van buitenaf, moet per PowerShell-versie
+geïnstalleerd worden en maakt een bestand van 2,7 MB.
+
+**Mogelijke uitbreiding:** een optie `-Interactive` die PSWriteHTML gebruikt
+als het geïnstalleerd is, voor grote netwerken met veel gebruikers.
 
 ## Geleerd onderweg
 
@@ -328,7 +354,7 @@ Voorlopige keuzes; de vergelijkende design-tests per onderdeel worden nog uitgev
 | HTML-rapport `Export-IDocReport` | ✅ Klaar |
 | Change tracking (JSON-snapshots) | ⬜ Gepland |
 | Parallel scannen en `-Credential` | ⬜ Gepland |
-| Design-tests documenteren | ⬜ Gepland |
+| Design-tests documenteren | 🟨 Bezig: rapport klaar, parallel scannen volgt |
 
 De stand van zaken zoals voorgesteld op het coachingmoment van 16 december staat in [docs/stand-van-zaken.md](docs/stand-van-zaken.md). De tabel hierboven is de huidige stand.
 

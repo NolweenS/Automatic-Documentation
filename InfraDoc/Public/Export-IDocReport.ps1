@@ -125,9 +125,20 @@ function Export-IDocReport {
             # Per onderdeel enkel de rijen van deze server.
             $disks    = @($Documentation.Disks)    | Where-Object ComputerName -eq $name
             $network  = @($Documentation.Network)  | Where-Object ComputerName -eq $name
-            $roles    = @($Documentation.Roles)    | Where-Object { $_.ComputerName -eq $name -and $_.IsTopLevel -and $hideFeatures -notcontains $_.Name }
+            # HideFeatures en HidePrinters mogen jokertekens bevatten (bv. 'BitLocker*'):
+            # Test-IDocNameMatch vergelijkt met -like.
+            $roles    = @($Documentation.Roles)    | Where-Object {
+                $_.ComputerName -eq $name -and $_.IsTopLevel -and -not (Test-IDocNameMatch -Name $_.Name -Pattern $hideFeatures)
+            }
             $shares   = @($Documentation.Shares)   | Where-Object ComputerName -eq $name
-            $printers = @($Documentation.Printers) | Where-Object { $_.ComputerName -eq $name -and $hidePrinters -notcontains $_.Printer }
+            # Printers met een poort die begint met TS (bv. TS002) zijn geen printers
+            # van de server: RDP geeft ze door vanaf de pc van wie aangemeld is.
+            # Hun naam hangt af van de taal ('redirected', 'omgeleid'), de poort niet.
+            $printers = @($Documentation.Printers) | Where-Object {
+                $_.ComputerName -eq $name -and
+                "$($_.Port)" -notlike 'TS*' -and
+                -not (Test-IDocNameMatch -Name $_.Printer -Pattern $hidePrinters)
+            }
 
             $sections.Add(@"
 <section id="$anchor">

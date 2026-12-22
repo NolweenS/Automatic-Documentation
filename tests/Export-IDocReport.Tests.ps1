@@ -14,7 +14,7 @@ BeforeAll {
         GeneratedAt = [datetime]'2026-12-22 15:30'
         Config      = [PSCustomObject]@{
             OutputPath   = 'TestDrive:\Rapporten'
-            HideFeatures = @('Windows PowerShell')
+            HideFeatures = @('Windows PowerShell', 'BitLocker*')
             HidePrinters = @('Microsoft Print to PDF')
         }
         Servers     = @(
@@ -27,6 +27,7 @@ BeforeAll {
         Roles       = @(
             [PSCustomObject]@{ ComputerName = 'FS01'; Name = 'File and Storage Services'; IsTopLevel = $true }
             [PSCustomObject]@{ ComputerName = 'FS01'; Name = 'Windows PowerShell';        IsTopLevel = $true }
+            [PSCustomObject]@{ ComputerName = 'FS01'; Name = 'BitLocker Drive Encryption'; IsTopLevel = $true }
             [PSCustomObject]@{ ComputerName = 'FS01'; Name = 'File Server';               IsTopLevel = $false }
         )
         Shares      = @(
@@ -34,6 +35,9 @@ BeforeAll {
         )
         Printers    = @(
             [PSCustomObject]@{ ComputerName = 'FS01'; Printer = 'Microsoft Print to PDF'; Driver = 'x'; Port = 'PORTPROMPT:'; Shared = $false; PrinterStatus = 'Inactief' }
+            # Een printer die RDP doorgeeft vanaf de pc van de beheerder (poort TS...).
+            [PSCustomObject]@{ ComputerName = 'FS01'; Printer = 'Canon (redirected 2)'; Driver = 'x'; Port = 'TS002'; Shared = $false; PrinterStatus = 'Inactief' }
+            [PSCustomObject]@{ ComputerName = 'FS01'; Printer = 'HP-Boekhouding'; Driver = 'x'; Port = 'IP_172.16.1.50'; Shared = $true; PrinterStatus = 'Inactief' }
         )
         ADUsers     = @([PSCustomObject]@{ Name = 'jan.willems'; OU = 'lab.local/HR'; Enabled = $false; LastLogonDate = $null; Groups = 'GRP_HR' })
         ADGroups    = @(
@@ -91,6 +95,25 @@ Describe 'Export-IDocReport' {
 
         It 'verbergt de printers uit HidePrinters' {
             $html | Should -Not -Match 'Microsoft Print to PDF'
+        }
+
+        It 'aanvaardt jokertekens in HideFeatures' {
+            # 'BitLocker*' in de instellingen verbergt 'BitLocker Drive Encryption'.
+            $html | Should -Not -Match 'BitLocker'
+        }
+
+        It 'verbergt printers die RDP doorgeeft (poort TS...)' {
+            $html | Should -Not -Match 'redirected'
+        }
+
+        It 'toont gewone printers wel' {
+            $html | Should -Match 'HP-Boekhouding'
+        }
+
+        It 'zet de echte kolomnaam boven een tabel met een kolom, geen *' {
+            # De tabel Rollen heeft maar een kolom: Name.
+            $html | Should -Not -Match '<th>\*</th>'
+            $html | Should -Match '<th>Name</th>'
         }
 
         It 'toont enkel groepen met leden' {

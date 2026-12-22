@@ -6,7 +6,7 @@ InfraDoc is een PowerShell-module die een Windows-omgeving automatisch inventari
 
 Werkstuk voor het vak *System Automation & Scripting* (Erasmushogeschool Brussel) – Nolween Sine, 2026–2027.
 
-> **Status (17 december 2026):** in ontwikkeling. Het verzamelen van gegevens, het hoofdcommando en de waarschuwingen werken en zijn getest op een labomgeving. Het HTML-rapport, change tracking en parallel scannen volgen. Zie [Stand van zaken](#stand-van-zaken).
+> **Status (22 december 2026):** in ontwikkeling. Het verzamelen van gegevens, het hoofdcommando, de waarschuwingen en het HTML-rapport werken en zijn getest op een labomgeving. Change tracking en parallel scannen volgen. Zie [Stand van zaken](#stand-van-zaken).
 
 ---
 
@@ -90,6 +90,15 @@ $doc.Disks    | Format-Table ComputerName, Drive, SizeGB, FreePercent
 $doc.Shares   | Format-Table ComputerName, Share, EveryoneRight
 ```
 
+**Een HTML-rapport maken en openen:**
+
+```powershell
+$report = $doc | Export-IDocReport          # in de map OutputPath uit het configbestand
+Invoke-Item $report                         # opent het rapport in de browser
+```
+
+Of alles in één regel: `Invoke-IDocDocumentation | Export-IDocReport`. Met `-WhatIf` toont `Export-IDocReport` enkel waar het rapport zou komen, zonder het te maken.
+
 **Enkel bepaalde servers:**
 
 ```powershell
@@ -149,6 +158,22 @@ Voorbeeld: `Get-IDocADUserInfo | Group-Object OU` toont de OU-structuur.
 |---|---|
 | `Get-IDocWarning` | Voert alle waarschuwingsregels uit op het resultaat van `Invoke-IDocDocumentation`, de ernstigste eerst |
 
+### Rapport
+
+| Functie | Wat ze doet |
+|---|---|
+| `Export-IDocReport` | Zet het resultaat van `Invoke-IDocDocumentation` om naar een HTML-pagina en geeft het bestand terug. Ondersteunt `-WhatIf`. |
+
+Wat er in het rapport staat:
+
+- een inhoudstafel met een link naar elke server;
+- de waarschuwingen, met een kleur per ernst (rood = Hoog, geel = Middel, zand = Laag);
+- een overzicht van alle servers: status, OS, CPU, geheugen, laatste herstart;
+- een sectie per server: schijven, netwerk, rollen, shares en printers. Een onbereikbare server krijgt een rode melding;
+- Active Directory: de gebruikers per OU, en de groepen die leden hebben.
+
+Het rapport heeft geen internet nodig: de opmaak (CSS) zit in het bestand zelf. Tekst uit de servers wordt gecodeerd, zodat bv. `<script>` in de naam van een share als gewone tekst verschijnt en niet uitgevoerd wordt. Standaardonderdelen en standaardprinters uit `HideFeatures` en `HidePrinters` worden niet getoond.
+
 ## Configbestand
 
 Alle instellingen staan in `InfraDoc\InfraDoc.config.psd1`, niet in de code. Ontbreekt een instelling, dan geldt de standaardwaarde. Een onbekende instelling (bv. een typfout) geeft een waarschuwing; een ongeldige waarde stopt de tool met een duidelijke melding.
@@ -163,8 +188,8 @@ Alle instellingen staan in `InfraDoc\InfraDoc.config.psd1`, niet in de code. Ont
 | `ThrottleLimit` | `10` | Hoeveel servers tegelijk *(voor parallel scannen)* |
 | `DiskFreePercentWarning` | `10` | Waarschuwing onder dit percentage vrije ruimte |
 | `StaleLogonDays` | `90` | Na zoveel dagen zonder aanmelding: mogelijk verouderd account |
-| `HideFeatures` | standaardonderdelen | Rollen die het rapport verbergt (Windows PowerShell, Defender, ...) |
-| `HidePrinters` | standaardprinters | Printers die het rapport verbergt (Microsoft Print to PDF, ...) |
+| `HideFeatures` | standaardonderdelen | Rollen die het rapport verbergt (Windows PowerShell, Defender, BitLocker, ...). Jokertekens toegelaten, bv. `'BitLocker*'` |
+| `HidePrinters` | standaardprinters | Printers die het rapport verbergt (Microsoft Print to PDF, ...). Jokertekens toegelaten, bv. `'Microsoft Print to PDF*'`. Printers die RDP doorgeeft (poort `TS...`) verbergt het rapport altijd. |
 | `IgnoreAccounts` | `Guest`, `krbtgt` | Ingebouwde accounts die de waarschuwingen overslaan |
 
 Een ander configbestand gebruiken: `Invoke-IDocDocumentation -ConfigPath C:\pad\naar\config.psd1`
@@ -200,7 +225,7 @@ Automatic-Documentation\
    └─ stand-van-zaken.md           stand van zaken voor het coachingmoment (16 december)
 ```
 
-- **Public / Private:** enkel de functies in `Public` staan in `FunctionsToExport` en zijn zichtbaar voor de gebruiker. `Private` bevat de hulpfuncties (`New-IDocCimParameter`, `Assert-IDocADModule`, `Get-IDocConfig`, `Write-IDocLog`) en de waarschuwingsregels.
+- **Public / Private:** enkel de functies in `Public` staan in `FunctionsToExport` en zijn zichtbaar voor de gebruiker. `Private` bevat de hulpfuncties (`New-IDocCimParameter`, `Assert-IDocADModule`, `Get-IDocConfig`, `Write-IDocLog`, `ConvertTo-IDocHtmlTable`, `Test-IDocNameMatch`) en de waarschuwingsregels.
 - **Elke functie in een eigen bestand.** De `.psm1` laadt ze automatisch: een nieuwe functie toevoegen vraagt geen aanpassing aan de `.psm1`.
 - **Prefix `IDoc`** in alle functienamen, om naamconflicten met andere modules te vermijden. `AD` viel af, omdat de ActiveDirectory-module die al gebruikt.
 
@@ -211,7 +236,7 @@ Invoke-Pester .\tests -Output Detailed
 Invoke-ScriptAnalyzer -Path .\InfraDoc -Recurse
 ```
 
-- **Ruim 100 Pester-tests**, allemaal groen. PSScriptAnalyzer vindt niets (met een paar gedocumenteerde uitzonderingen, telkens met de reden in de code).
+- **Ruim 130 Pester-tests**, allemaal groen. PSScriptAnalyzer vindt niets (met een paar gedocumenteerde uitzonderingen, telkens met de reden in de code).
 - **Mocks** vervangen `Get-CimInstance`, de SMB- en AD-commando's door nepdata, zodat de tests ook zonder lab draaien. Voor de AD-commando's maken de tests een **stub** aan, omdat Pester geen commando kan mocken dat niet bestaat.
 - De tests controleren niet enkel het normale geval, maar ook **wat er misgaat**: een offline server, foute invoer, een kapot configbestand, AD dat niet bereikbaar is.
 - Elke functie is ook getest in **PowerShell 5.1** en op de **labomgeving**.
@@ -291,7 +316,7 @@ Voorlopige keuzes; de vergelijkende design-tests per onderdeel worden nog uitgev
 | AD-overzicht: gebruikers, OU's, groepen | ✅ Klaar |
 | Hoofdcommando `Invoke-IDocDocumentation` | ✅ Klaar |
 | Waarschuwingen | ✅ Klaar |
-| HTML-rapport | ⬜ Volgende stap |
+| HTML-rapport `Export-IDocReport` | ✅ Klaar |
 | Change tracking (JSON-snapshots) | ⬜ Gepland |
 | Parallel scannen en `-Credential` | ⬜ Gepland |
 | Design-tests documenteren | ⬜ Gepland |

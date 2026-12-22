@@ -45,5 +45,8 @@ function ConvertTo-IDocHtmlTable {
 
     # -Fragment: enkel de <table>, zonder <html>, <head> en <body>.
     # -join: ConvertTo-Html geeft een lijst regels terug; ik maak er een tekst van.
-    ($rows | Select-Object -Property $Property | ConvertTo-Html -Fragment) -join "`n"
+    $html = ($rows | Select-Object -Property $Property | ConvertTo-Html -Fragment) -join "`n"
+
+    # ConvertTo-Html zet * als kop als er maar een kolom is; ik zet de echte naam terug.
+    $html -replace '<th>\*</th>', "<th>$([System.Net.WebUtility]::HtmlEncode($Property[0]))</th>"
 }

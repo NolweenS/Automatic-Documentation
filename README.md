@@ -174,6 +174,14 @@ Wat er in het rapport staat:
 
 Het rapport heeft geen internet nodig: de opmaak (CSS) zit in het bestand zelf. Tekst uit de servers wordt gecodeerd, zodat bv. `<script>` in de naam van een share als gewone tekst verschijnt en niet uitgevoerd wordt. Standaardonderdelen en standaardprinters uit `HideFeatures` en `HidePrinters` worden niet getoond.
 
+**Voorbeeld uit het lab (22 december 2026).** De twee bewuste fouten uit de testdata (de share Publiek en jan.willems) verschijnen als waarschuwing; SRV01 antwoordde niet en wordt als onbereikbaar gemeld, terwijl DC01 en FS01 gewoon gedocumenteerd zijn.
+
+![Titel, inhoudstafel en waarschuwingen](docs/screenshots/rapport-01-titel-waarschuwingen.png)
+
+![Overzicht van de servers, met SRV01 onbereikbaar](docs/screenshots/rapport-02-overzicht-servers.png)
+
+Meer screenshots in [docs/screenshots](docs/screenshots): [DC01](docs/screenshots/rapport-03-dc01.png), [FS01 met de share Publiek](docs/screenshots/rapport-04-fs01.png), [SRV01 en de AD-gebruikers](docs/screenshots/rapport-05-srv01-onbereikbaar-ad-gebruikers.png), [de AD-groepen](docs/screenshots/rapport-06-ad-groepen.png).
+
 ## Configbestand
 
 Alle instellingen staan in `InfraDoc\InfraDoc.config.psd1`, niet in de code. Ontbreekt een instelling, dan geldt de standaardwaarde. Een onbekende instelling (bv. een typfout) geeft een waarschuwing; een ongeldige waarde stopt de tool met een duidelijke melding.
@@ -222,6 +230,7 @@ Automatic-Documentation\
 │  └─ New-LabTestData.ps1          maakt testdata aan in het lab
 └─ docs\
    ├─ voorstel.md                  goedgekeurd projectvoorstel
+   ├─ screenshots\                 screenshots van het rapport op het lab
    └─ stand-van-zaken.md           stand van zaken voor het coachingmoment (16 december)
 ```
 

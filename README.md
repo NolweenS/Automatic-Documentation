@@ -6,7 +6,7 @@ InfraDoc is een PowerShell-module die een Windows-omgeving automatisch inventari
 
 Werkstuk voor het vak *System Automation & Scripting* (Erasmushogeschool Brussel) – Nolween Sine, 2026–2027.
 
-> **Status (17 december 2026):** in ontwikkeling. Het verzamelen van gegevens, het hoofdcommando en de waarschuwingen werken en zijn getest op een labomgeving. Het HTML-rapport, change tracking en parallel scannen volgen. Zie [Stand van zaken](#stand-van-zaken).
+> **Status (22 december 2026):** in ontwikkeling. Het verzamelen van gegevens, het hoofdcommando, de waarschuwingen en het HTML-rapport werken en zijn getest op een labomgeving. Change tracking en parallel scannen volgen. Zie [Stand van zaken](#stand-van-zaken).
 
 ---
 
@@ -90,6 +90,15 @@ $doc.Disks    | Format-Table ComputerName, Drive, SizeGB, FreePercent
 $doc.Shares   | Format-Table ComputerName, Share, EveryoneRight
 ```
 
+**Een HTML-rapport maken en openen:**
+
+```powershell
+$report = $doc | Export-IDocReport          # in de map OutputPath uit het configbestand
+Invoke-Item $report                         # opent het rapport in de browser
+```
+
+Of alles in één regel: `Invoke-IDocDocumentation | Export-IDocReport`. Met `-WhatIf` toont `Export-IDocReport` enkel waar het rapport zou komen, zonder het te maken.
+
 **Enkel bepaalde servers:**
 
 ```powershell
@@ -149,6 +158,30 @@ Voorbeeld: `Get-IDocADUserInfo | Group-Object OU` toont de OU-structuur.
 |---|---|
 | `Get-IDocWarning` | Voert alle waarschuwingsregels uit op het resultaat van `Invoke-IDocDocumentation`, de ernstigste eerst |
 
+### Rapport
+
+| Functie | Wat ze doet |
+|---|---|
+| `Export-IDocReport` | Zet het resultaat van `Invoke-IDocDocumentation` om naar een HTML-pagina en geeft het bestand terug. Ondersteunt `-WhatIf`. |
+
+Wat er in het rapport staat:
+
+- een inhoudstafel met een link naar elke server;
+- de waarschuwingen, met een kleur per ernst (rood = Hoog, geel = Middel, zand = Laag);
+- een overzicht van alle servers: status, OS, CPU, geheugen, laatste herstart;
+- een sectie per server: schijven, netwerk, rollen, shares en printers. Een onbereikbare server krijgt een rode melding;
+- Active Directory: de gebruikers per OU, en de groepen die leden hebben.
+
+Het rapport heeft geen internet nodig: de opmaak (CSS) zit in het bestand zelf. Tekst uit de servers wordt gecodeerd, zodat bv. `<script>` in de naam van een share als gewone tekst verschijnt en niet uitgevoerd wordt. Standaardonderdelen en standaardprinters uit `HideFeatures` en `HidePrinters` worden niet getoond.
+
+**Voorbeeld uit het lab (22 december 2026).** De twee bewuste fouten uit de testdata (de share Publiek en jan.willems) verschijnen als waarschuwing; SRV01 antwoordde niet en wordt als onbereikbaar gemeld, terwijl DC01 en FS01 gewoon gedocumenteerd zijn.
+
+![Titel, inhoudstafel en waarschuwingen](docs/screenshots/rapport-01-titel-waarschuwingen.png)
+
+![Overzicht van de servers, met SRV01 onbereikbaar](docs/screenshots/rapport-02-overzicht-servers.png)
+
+Meer screenshots in [docs/screenshots](docs/screenshots): [DC01](docs/screenshots/rapport-03-dc01.png), [FS01 met de share Publiek](docs/screenshots/rapport-04-fs01.png), [SRV01 en de AD-gebruikers](docs/screenshots/rapport-05-srv01-onbereikbaar-ad-gebruikers.png), [de AD-groepen](docs/screenshots/rapport-06-ad-groepen.png).
+
 ## Configbestand
 
 Alle instellingen staan in `InfraDoc\InfraDoc.config.psd1`, niet in de code. Ontbreekt een instelling, dan geldt de standaardwaarde. Een onbekende instelling (bv. een typfout) geeft een waarschuwing; een ongeldige waarde stopt de tool met een duidelijke melding.
@@ -163,8 +196,8 @@ Alle instellingen staan in `InfraDoc\InfraDoc.config.psd1`, niet in de code. Ont
 | `ThrottleLimit` | `10` | Hoeveel servers tegelijk *(voor parallel scannen)* |
 | `DiskFreePercentWarning` | `10` | Waarschuwing onder dit percentage vrije ruimte |
 | `StaleLogonDays` | `90` | Na zoveel dagen zonder aanmelding: mogelijk verouderd account |
-| `HideFeatures` | standaardonderdelen | Rollen die het rapport verbergt (Windows PowerShell, Defender, ...) |
-| `HidePrinters` | standaardprinters | Printers die het rapport verbergt (Microsoft Print to PDF, ...) |
+| `HideFeatures` | standaardonderdelen | Rollen die het rapport verbergt (Windows PowerShell, Defender, BitLocker, ...). Jokertekens toegelaten, bv. `'BitLocker*'` |
+| `HidePrinters` | standaardprinters | Printers die het rapport verbergt (Microsoft Print to PDF, ...). Jokertekens toegelaten, bv. `'Microsoft Print to PDF*'`. Printers die RDP doorgeeft (poort `TS...`) verbergt het rapport altijd. |
 | `IgnoreAccounts` | `Guest`, `krbtgt` | Ingebouwde accounts die de waarschuwingen overslaan |
 
 Een ander configbestand gebruiken: `Invoke-IDocDocumentation -ConfigPath C:\pad\naar\config.psd1`
@@ -197,10 +230,11 @@ Automatic-Documentation\
 │  └─ New-LabTestData.ps1          maakt testdata aan in het lab
 └─ docs\
    ├─ voorstel.md                  goedgekeurd projectvoorstel
+   ├─ screenshots\                 screenshots van het rapport op het lab
    └─ stand-van-zaken.md           stand van zaken voor het coachingmoment (16 december)
 ```
 
-- **Public / Private:** enkel de functies in `Public` staan in `FunctionsToExport` en zijn zichtbaar voor de gebruiker. `Private` bevat de hulpfuncties (`New-IDocCimParameter`, `Assert-IDocADModule`, `Get-IDocConfig`, `Write-IDocLog`) en de waarschuwingsregels.
+- **Public / Private:** enkel de functies in `Public` staan in `FunctionsToExport` en zijn zichtbaar voor de gebruiker. `Private` bevat de hulpfuncties (`New-IDocCimParameter`, `Assert-IDocADModule`, `Get-IDocConfig`, `Write-IDocLog`, `ConvertTo-IDocHtmlTable`, `Test-IDocNameMatch`) en de waarschuwingsregels.
 - **Elke functie in een eigen bestand.** De `.psm1` laadt ze automatisch: een nieuwe functie toevoegen vraagt geen aanpassing aan de `.psm1`.
 - **Prefix `IDoc`** in alle functienamen, om naamconflicten met andere modules te vermijden. `AD` viel af, omdat de ActiveDirectory-module die al gebruikt.
 
@@ -211,7 +245,7 @@ Invoke-Pester .\tests -Output Detailed
 Invoke-ScriptAnalyzer -Path .\InfraDoc -Recurse
 ```
 
-- **Ruim 100 Pester-tests**, allemaal groen. PSScriptAnalyzer vindt niets (met een paar gedocumenteerde uitzonderingen, telkens met de reden in de code).
+- **Ruim 130 Pester-tests**, allemaal groen. PSScriptAnalyzer vindt niets (met een paar gedocumenteerde uitzonderingen, telkens met de reden in de code).
 - **Mocks** vervangen `Get-CimInstance`, de SMB- en AD-commando's door nepdata, zodat de tests ook zonder lab draaien. Voor de AD-commando's maken de tests een **stub** aan, omdat Pester geen commando kan mocken dat niet bestaat.
 - De tests controleren niet enkel het normale geval, maar ook **wat er misgaat**: een offline server, foute invoer, een kapot configbestand, AD dat niet bereikbaar is.
 - Elke functie is ook getest in **PowerShell 5.1** en op de **labomgeving**.
@@ -252,7 +286,7 @@ Alle servers: Windows Server 2025 Datacenter, 2 vCPU en 4 GB RAM.
 
 ## Ontwerpkeuzes
 
-Voorlopige keuzes; de vergelijkende design-tests per onderdeel worden nog uitgevoerd en hier gedocumenteerd.
+Een overzicht van de keuzes. Waar een design-test uitgevoerd is, staat die eronder; de andere design-tests volgen.
 
 | Onderdeel | Gekozen | Alternatief | Waarom |
 |---|---|---|---|
@@ -261,8 +295,34 @@ Voorlopige keuzes; de vergelijkende design-tests per onderdeel worden nog uitgev
 | Configbestand | `.psd1` | JSON | Commentaar toegelaten; `Import-PowerShellDataFile` voert geen code uit |
 | Rollen | `Win32_ServerFeature` (CIM) | `Get-WindowsFeature` | Werkt op afstand via CIM, zoals de andere collectors |
 | Shares | `Get-SmbShare` + zelf filteren | `Get-SmbShare -Special $false` | De tweede geeft een fout op een server zonder gewone shares |
-| Rapport | `ConvertTo-Html` + CSS | PSWriteHTML | Ingebouwd, geen extra installatie; PSWriteHTML is een mogelijke extra |
+| Rapport | `ConvertTo-Html` + CSS | PSWriteHTML | Ingebouwd, sneller, klein bestand; zie [de design-test](#design-test-html-rapport) |
 | Parallel scannen | *nog te testen* | `Invoke-Command`, `Start-Job`, `ForEach-Object -Parallel` | Design-test op het lab volgt |
+
+### Design-test: HTML-rapport
+
+Ik vergeleek twee manieren om het rapport te maken, op mijn eigen pc,
+met dezelfde gegevens (`$doc` van Invoke-IDocDocumentation).
+
+| Criterium | ConvertTo-Html + eigen CSS | PSWriteHTML |
+|---|---|---|
+| Installatie nodig | Neen, ingebouwd in PowerShell | Ja, `Install-Module`, per PowerShell-versie (5.1 en 7 gebruiken een andere map) en met internet |
+| Tijd in PowerShell 7 | 31 ms (volledig rapport) | 4 429 ms (één tabel) |
+| Tijd in PowerShell 5.1 | 9 ms (eerste keer 60 ms) | 2 776 ms (één tabel, module al geladen) |
+| Bestandsgrootte | ± 4,7 KB | ± 2,7 MB |
+| Werkt zonder internet | Ja | Ja (alle JavaScript zit in het bestand) |
+| Zoeken, sorteren, exporteren | Neen | Ja (zoekvak, sorteren, Excel, CSV, PDF) |
+| Opbouw van het rapport | volledig zelf bepaald | elke sectie zelf toevoegen |
+
+**Keuze:** ConvertTo-Html met eigen CSS.
+
+**Waarom:** het is ingebouwd, dus een beheerder moet niets installeren op de
+servers. Het werkt meteen in PowerShell 5.1 en 7, is veel sneller en maakt een
+klein bestand. PSWriteHTML heeft handige extra's (zoeken, sorteren,
+exporteren), maar is een extra module van buitenaf, moet per PowerShell-versie
+geïnstalleerd worden en maakt een bestand van 2,7 MB.
+
+**Mogelijke uitbreiding:** een optie `-Interactive` die PSWriteHTML gebruikt
+als het geïnstalleerd is, voor grote netwerken met veel gebruikers.
 
 ## Geleerd onderweg
 
@@ -291,10 +351,10 @@ Voorlopige keuzes; de vergelijkende design-tests per onderdeel worden nog uitgev
 | AD-overzicht: gebruikers, OU's, groepen | ✅ Klaar |
 | Hoofdcommando `Invoke-IDocDocumentation` | ✅ Klaar |
 | Waarschuwingen | ✅ Klaar |
-| HTML-rapport | ⬜ Volgende stap |
+| HTML-rapport `Export-IDocReport` | ✅ Klaar |
 | Change tracking (JSON-snapshots) | ⬜ Gepland |
 | Parallel scannen en `-Credential` | ⬜ Gepland |
-| Design-tests documenteren | ⬜ Gepland |
+| Design-tests documenteren | 🟨 Bezig: rapport klaar, parallel scannen volgt |
 
 De stand van zaken zoals voorgesteld op het coachingmoment van 16 december staat in [docs/stand-van-zaken.md](docs/stand-van-zaken.md). De tabel hierboven is de huidige stand.
 

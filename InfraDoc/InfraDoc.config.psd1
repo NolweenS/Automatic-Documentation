@@ -41,6 +41,9 @@
 
     # --- Wat het rapport verbergt --------------------------------------------
 
+    # Jokertekens zijn toegelaten in HideFeatures en HidePrinters:
+    # * = eender welke tekst, bv. 'BitLocker*'.
+
     # Standaardonderdelen van Windows Server die een IT-partner weinig zeggen.
     HideFeatures = @(
         'Windows PowerShell'
@@ -50,12 +53,17 @@
         'XPS Viewer'
         'System Data Archiver'
         'Wireless LAN Service'
+        # Standaard geinstalleerd op servers in Azure (vastgesteld op het lab).
+        'BitLocker*'
+        'Enhanced Storage'
+        'Windows Admin Center Setup*'
     )
 
-    # Standaardprinters van Windows.
+    # Standaardprinters van Windows. Printers die RDP doorgeeft vanaf je
+    # eigen pc (poort TS...) verbergt het rapport altijd.
     HidePrinters = @(
-        'Microsoft Print to PDF'
-        'Microsoft XPS Document Writer'
+        'Microsoft Print to PDF*'
+        'Microsoft XPS Document Writer*'
     )
 
     # Ingebouwde accounts die de waarschuwingen overslaan

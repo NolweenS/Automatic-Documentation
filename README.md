@@ -281,7 +281,7 @@ Alle servers: Windows Server 2025 Datacenter, 2 vCPU en 4 GB RAM.
 | Ontbrekende rechten of modules | Duidelijke melding van wat ontbreekt (bv. RSAT); de rest van de documentatie loopt verder |
 | PowerShell 5.1 versus 7 | Code geschreven voor 5.1, getest in beide versies; bestanden met accenten als UTF-8 met BOM |
 | Gevoelige info in het rapport | Nooit wachtwoorden verzamelen; rapporten, snapshots en logs staan in `.gitignore` |
-| Veel servers maken de scan traag | Gemeten op het lab: de rollen duren ongeveer 27 seconden per server. Parallel scannen volgt. |
+| Veel servers maken de scan traag | Gemeten op het lab: een voor een tot 94 s voor drie servers (net na het opstarten), CIM met alle servers tegelijk 0,4 tot 0,6 s. Zie [de design-test](#design-test-parallel-scannen); het inbouwen volgt. |
 | Valse alarmen | Standaardinstellingen (SYSVOL, printershares, Guest, krbtgt) worden herkend en overgeslagen |
 
 ## Ontwerpkeuzes
@@ -296,7 +296,7 @@ Een overzicht van de keuzes. Waar een design-test uitgevoerd is, staat die erond
 | Rollen | `Win32_ServerFeature` (CIM) | `Get-WindowsFeature` | Werkt op afstand via CIM, zoals de andere collectors |
 | Shares | `Get-SmbShare` + zelf filteren | `Get-SmbShare -Special $false` | De tweede geeft een fout op een server zonder gewone shares |
 | Rapport | `ConvertTo-Html` + CSS | PSWriteHTML | Ingebouwd, sneller, klein bestand; zie [de design-test](#design-test-html-rapport) |
-| Parallel scannen | *nog te testen* | `Invoke-Command`, `Start-Job`, `ForEach-Object -Parallel` | Design-test op het lab volgt |
+| Parallel scannen | `Get-CimInstance -ComputerName $servers` | een voor een, `Invoke-Command`, `Start-Job`, `ForEach-Object -Parallel` | Snelst in elke meting, werkt in 5.1, past bij de collectors; zie [de design-test](#design-test-parallel-scannen) |
 
 ### Design-test: HTML-rapport
 
@@ -323,6 +323,41 @@ geïnstalleerd worden en maakt een bestand van 2,7 MB.
 
 **Mogelijke uitbreiding:** een optie `-Interactive` die PSWriteHTML gebruikt
 als het geïnstalleerd is, voor grote netwerken met veel gebruikers.
+
+### Design-test: parallel scannen
+
+Ik mat hoe lang het duurt om de rollen (Win32_ServerFeature) van drie servers
+(DC01, FS01, SRV01) op te vragen, het traagste deel van de tool, op vier manieren.
+
+| Optie | Net na opstarten | Warm | Na herstart WMI |
+|---|---|---|---|
+| A. Een voor een (`foreach`) | 93,9 s | 1,7 s | 1,6 s |
+| B. `Get-CimInstance -ComputerName $servers` | 0,6 s\* | 0,4 s | 0,6 s |
+| C. `Invoke-Command -ComputerName $servers` | 6,7 s\* | 1,1 s | 1,4 s |
+| D. `Start-Job` per server | 3,4 s\* | 5,3 s | – |
+
+\* Gemeten na A, dus op servers die al "opgewarmd" waren. Deze drie waarden
+zijn daarom niet echt vergelijkbaar met de 93,9 s van A.
+
+Met twee onbereikbare servers: A 42,7 s (de wachttijden tellen op),
+B 21,1 s, C 21,2 s, D 24,6 s (een keer wachten).
+
+`ForEach-Object -Parallel` kon ik niet testen: dat bestaat enkel in
+PowerShell 7, en Windows Server heeft standaard enkel 5.1.
+
+**Vaststellingen:**
+- Een voor een is het traagst, en de wachttijd op onbereikbare servers telt op.
+- Start-Job start per server een nieuwe PowerShell: dat kost telkens tijd.
+- De eerste meting (93,9 s) was net na het opstarten van de servers. Met een
+  herstart van de WMI-dienst kon ik dat niet nabootsen. De oorzaak is dus
+  waarschijnlijk dat Windows na het opstarten nog bezig is.
+
+**Keuze:** optie B, CIM met meerdere computers tegelijk.
+
+**Waarom:** het snelst in elke meting, werkt in PowerShell 5.1, en past bij de
+tool, want alle collectors gebruiken al CIM. Met `New-CimSession` maak ik een
+verbinding per server die alle collectors kunnen hergebruiken. Daar kan ook
+`-Credential` bij, voor een ander account.
 
 ## Geleerd onderweg
 
@@ -353,8 +388,8 @@ als het geïnstalleerd is, voor grote netwerken met veel gebruikers.
 | Waarschuwingen | ✅ Klaar |
 | HTML-rapport `Export-IDocReport` | ✅ Klaar |
 | Change tracking (JSON-snapshots) | ⬜ Gepland |
-| Parallel scannen en `-Credential` | ⬜ Gepland |
-| Design-tests documenteren | 🟨 Bezig: rapport klaar, parallel scannen volgt |
+| Parallel scannen en `-Credential` | 🟨 Keuze gemaakt (design-test), inbouwen gepland |
+| Design-tests documenteren | ✅ Rapport en parallel scannen |
 
 De stand van zaken zoals voorgesteld op het coachingmoment van 16 december staat in [docs/stand-van-zaken.md](docs/stand-van-zaken.md). De tabel hierboven is de huidige stand.
 

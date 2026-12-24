@@ -18,7 +18,7 @@ Describe 'Invoke-IDocDocumentation' {
 
     BeforeAll {
         Mock -ModuleName InfraDoc Get-IDocConfig -MockWith {
-            [PSCustomObject]@{ LogPath = 'TestDrive:\Logs'; ComputerName = @(); SearchBase = ''; StaleLogonDays = 90 }
+            [PSCustomObject]@{ LogPath = 'TestDrive:\Logs'; SnapshotPath = 'TestDrive:\Snapshots'; ComputerName = @(); SearchBase = ''; StaleLogonDays = 90 }
         }
         Mock -ModuleName InfraDoc Write-IDocLog -MockWith { }
         Mock -ModuleName InfraDoc Test-WSMan -MockWith { }
@@ -42,6 +42,12 @@ Describe 'Invoke-IDocDocumentation' {
 
         # De waarschuwingen hebben hun eigen tests (Get-IDocWarning.Tests.ps1).
         Mock -ModuleName InfraDoc Get-IDocWarning -MockWith { }
+
+        # De snapshots ook (Snapshot.Tests.ps1 en Compare-IDocSnapshot.Tests.ps1).
+        # Standaard: er is nog geen vorige snapshot.
+        Mock -ModuleName InfraDoc Get-IDocLatestSnapshot -MockWith { }
+        Mock -ModuleName InfraDoc Compare-IDocSnapshot -MockWith { }
+        Mock -ModuleName InfraDoc Save-IDocSnapshot -MockWith { }
     }
 
     Context 'Met -ComputerName' {
@@ -190,6 +196,97 @@ Describe 'Invoke-IDocDocumentation' {
 
         It 'geeft een waarschuwing' {
             Should -Invoke -ModuleName InfraDoc Write-Warning -Scope Context
+        }
+    }
+
+    Context 'Eerste run: nog geen vorige snapshot' {
+
+        BeforeAll {
+            $result = Invoke-IDocDocumentation -ComputerName 'FS01'
+        }
+
+        It 'heeft een datum voor de run' {
+            $result.GeneratedAt | Should -BeOfType [datetime]
+        }
+
+        It 'heeft geen wijzigingen en geen vorige snapshot' {
+            @($result.Changes).Count | Should -Be 0
+            $result.PreviousSnapshot | Should -BeNullOrEmpty
+        }
+
+        It 'vergelijkt niet' {
+            Should -Invoke -ModuleName InfraDoc Compare-IDocSnapshot -Scope Context -Times 0 -Exactly
+        }
+
+        It 'bewaart wel een snapshot, in SnapshotPath' {
+            Should -Invoke -ModuleName InfraDoc Save-IDocSnapshot -Scope Context -Times 1 -Exactly -ParameterFilter {
+                $Path -eq 'TestDrive:\Snapshots'
+            }
+        }
+    }
+
+    Context 'Met een vorige snapshot' {
+
+        BeforeAll {
+            Mock -ModuleName InfraDoc Get-IDocLatestSnapshot -MockWith {
+                [PSCustomObject]@{ GeneratedAt = '2026-12-22T16:44:00'; Servers = @() }
+            }
+            Mock -ModuleName InfraDoc Compare-IDocSnapshot -MockWith {
+                [PSCustomObject]@{ Category = 'Shares'; Change = 'Nieuw'; Subject = 'HR' }
+            }
+
+            $result = Invoke-IDocDocumentation -ComputerName 'FS01'
+        }
+
+        It 'vergelijkt met de vorige snapshot' {
+            Should -Invoke -ModuleName InfraDoc Compare-IDocSnapshot -Scope Context -Times 1 -Exactly
+        }
+
+        It 'voegt de wijzigingen toe, altijd als lijst' {
+            # Een wijziging: zonder @(...) zou Changes geen lijst zijn.
+            $result.Changes.Count | Should -Be 1
+            $result.Changes[0].Subject | Should -Be 'HR'
+        }
+
+        It 'onthoudt de datum van de vorige snapshot' {
+            $result.PreviousSnapshot | Should -Be '2026-12-22T16:44:00'
+        }
+    }
+
+    Context 'Met -NoSnapshot' {
+
+        BeforeAll {
+            Mock -ModuleName InfraDoc Get-IDocLatestSnapshot -MockWith {
+                [PSCustomObject]@{ GeneratedAt = '2026-12-22T16:44:00'; Servers = @() }
+            }
+
+            $result = Invoke-IDocDocumentation -ComputerName 'FS01' -NoSnapshot
+        }
+
+        It 'vergelijkt wel' {
+            Should -Invoke -ModuleName InfraDoc Compare-IDocSnapshot -Scope Context -Times 1 -Exactly
+        }
+
+        It 'bewaart geen snapshot' {
+            Should -Invoke -ModuleName InfraDoc Save-IDocSnapshot -Scope Context -Times 0 -Exactly
+        }
+    }
+
+    Context 'De snapshot bewaren mislukt' {
+
+        BeforeAll {
+            Mock -ModuleName InfraDoc Save-IDocSnapshot -MockWith { throw 'Access to the path is denied' }
+            Mock -ModuleName InfraDoc Write-Warning -MockWith { }
+
+            $result = Invoke-IDocDocumentation -ComputerName 'FS01'
+        }
+
+        It 'geeft de documentatie toch terug' {
+            $result.SystemInfo.Count | Should -Be 1
+        }
+
+        It 'geeft een waarschuwing' {
+            Should -Invoke -ModuleName InfraDoc Write-Warning -Scope Context -ParameterFilter { $Message -match 'snapshot kon niet bewaard' }
         }
     }
 }

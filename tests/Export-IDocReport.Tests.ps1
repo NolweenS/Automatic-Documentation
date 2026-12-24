@@ -131,6 +131,72 @@ Describe 'Export-IDocReport' {
         }
     }
 
+    Context 'Wijzigingen' {
+
+        BeforeAll {
+            # Een kopie van de nep-documentatie, met Changes en PreviousSnapshot erbij.
+            function Get-TestReportHtml {
+                param($Changes, $PreviousSnapshot, $Folder)
+                $copy = $script:doc | Select-Object -Property *
+                $copy | Add-Member -NotePropertyName Changes -NotePropertyValue @($Changes)
+                $copy | Add-Member -NotePropertyName PreviousSnapshot -NotePropertyValue $PreviousSnapshot
+                $file = Export-IDocReport -Documentation $copy -Path (Join-Path $TestDrive $Folder)
+                Get-Content -Path $file.FullName -Raw
+            }
+        }
+
+        It 'meldt de eerste documentatie als er geen vorige snapshot is' {
+            # De gewone nep-documentatie heeft geen PreviousSnapshot.
+            $html = Get-Content -Path (Export-IDocReport -Documentation $script:doc -Path (Join-Path $TestDrive 'Eerste')).FullName -Raw
+            $html | Should -Match 'Eerste documentatie: er is nog geen vorige snapshot'
+            $html | Should -Match '0 wijzigingen'
+            $html | Should -Match 'href="#wijzigingen"'
+        }
+
+        It 'meldt dat er niets veranderd is' {
+            # Tekst, zoals PowerShell 5.1 de datum uit JSON teruggeeft.
+            $html = Get-TestReportHtml -Changes @() -PreviousSnapshot '2026-12-22T16:44:00' -Folder 'Geen'
+            $html | Should -Match 'Geen wijzigingen sinds 22/12/2026 16:44\.'
+        }
+
+        It 'toont de wijzigingen in een tabel, gekleurd per soort' {
+            $changes = @(
+                [PSCustomObject]@{ Category = 'Shares'; ComputerName = 'FS01'; Subject = 'HR'; Change = 'Nieuw'; Property = ''; OldValue = ''; NewValue = '' }
+                [PSCustomObject]@{ Category = 'Rollen'; ComputerName = 'FS01'; Subject = 'Fax Server'; Change = 'Verwijderd'; Property = ''; OldValue = ''; NewValue = '' }
+                [PSCustomObject]@{ Category = 'Systeem'; ComputerName = 'FS01'; Subject = 'FS01'; Change = 'Gewijzigd'; Property = 'MemoryGB'; OldValue = '3.9'; NewValue = '7.9' }
+            )
+            # Een echte datum, zoals PowerShell 7 die teruggeeft.
+            $html = Get-TestReportHtml -Changes $changes -PreviousSnapshot ([datetime]'2026-12-22 16:44') -Folder 'Drie'
+            $html | Should -Match 'Wijzigingen sinds 22/12/2026 16:44:'
+            $html | Should -Match '<tr class="nieuw"><td>Nieuw</td>'
+            $html | Should -Match '<tr class="verwijderd"><td>Verwijderd</td>'
+            $html | Should -Match '<tr class="gewijzigd"><td>Gewijzigd</td>'
+            $html | Should -Match '3 wijzigingen'
+        }
+    }
+
+    Context 'De teller bovenaan' {
+
+        It 'gebruikt het meervoud bij 0 en bij meer dan 1' {
+            # De nep-documentatie: 2 servers, 2 waarschuwingen, 0 wijzigingen.
+            $html = Get-Content -Path (Export-IDocReport -Documentation $script:doc -Path (Join-Path $TestDrive 'Meervoud')).FullName -Raw
+            $html | Should -Match '2 servers &middot; 2 waarschuwingen &middot; 0 wijzigingen</p>'
+        }
+
+        It 'gebruikt het enkelvoud bij 1' {
+            $copy = $script:doc | Select-Object -Property *
+            $copy.Servers = @($script:doc.Servers[0])
+            $copy.Warnings = @($script:doc.Warnings[0])
+            $copy | Add-Member -NotePropertyName PreviousSnapshot -NotePropertyValue '2026-12-22T16:44:00'
+            $copy | Add-Member -NotePropertyName Changes -NotePropertyValue @(
+                [PSCustomObject]@{ Category = 'Shares'; ComputerName = 'FS01'; Subject = 'HR'; Change = 'Nieuw'; Property = ''; OldValue = ''; NewValue = '' }
+            )
+            $file = Export-IDocReport -Documentation $copy -Path (Join-Path $TestDrive 'Enkelvoud')
+            $html = Get-Content -Path $file.FullName -Raw
+            $html | Should -Match '1 server &middot; 1 waarschuwing &middot; 1 wijziging</p>'
+        }
+    }
+
     Context 'Met -WhatIf' {
 
         It 'maakt geen bestand' {

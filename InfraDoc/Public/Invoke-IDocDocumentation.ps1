@@ -14,7 +14,12 @@ function Invoke-IDocDocumentation {
            'Mogelijk verouderd account' als hij zich al lang niet meer aanmeldde;
         4. roept alle collectors aan voor de bereikbare servers;
         5. haalt de gebruikers en groepen uit Active Directory, als de
-           ActiveDirectory-module beschikbaar is.
+           ActiveDirectory-module beschikbaar is;
+        6. zoekt de waarschuwingen;
+        7. vergelijkt met de vorige snapshot (SnapshotPath uit het configbestand)
+           en bewaart daarna een nieuwe snapshot. Bij de eerste run is er nog
+           niets om mee te vergelijken. Lukt het bewaren niet, dan volgt een
+           waarschuwing, maar de documentatie stopt niet.
         Alles komt samen in een object, dat het rapport later gebruikt.
         De stappen verschijnen in een voortgangsbalk en in het logbestand.
 
@@ -24,10 +29,20 @@ function Invoke-IDocDocumentation {
     .PARAMETER ConfigPath
         Optioneel: een ander configbestand gebruiken.
 
+    .PARAMETER NoSnapshot
+        Wel vergelijken met de vorige snapshot, maar geen nieuwe bewaren.
+        Handig voor een test, zodat die de reeks snapshots niet verandert.
+
     .EXAMPLE
         Invoke-IDocDocumentation
 
         Zoekt alle servers in AD en documenteert ze.
+
+    .EXAMPLE
+        $doc = Invoke-IDocDocumentation -NoSnapshot
+        $doc.Changes | Format-Table
+
+        Toont wat er veranderd is sinds de vorige snapshot, zonder een nieuwe te bewaren.
 
     .EXAMPLE
         $doc = Invoke-IDocDocumentation -ComputerName FS01, SRV01
@@ -37,7 +52,8 @@ function Invoke-IDocDocumentation {
 
     .OUTPUTS
         PSCustomObject met GeneratedAt, Config, Servers, SystemInfo, Disks,
-        Network, Roles, Shares, Printers, ADUsers en ADGroups.
+        Network, Roles, Shares, Printers, ADUsers, ADGroups, Warnings,
+        Changes en PreviousSnapshot.
     #>
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
@@ -46,7 +62,9 @@ function Invoke-IDocDocumentation {
         [string[]]$ComputerName,
 
         [ValidateNotNullOrEmpty()]
-        [string]$ConfigPath
+        [string]$ConfigPath,
+
+        [switch]$NoSnapshot
     )
 
     # --- 1. Configbestand ----------------------------------------------------
@@ -233,6 +251,47 @@ function Invoke-IDocDocumentation {
         $warnings = @(Get-IDocWarning -Documentation $result)
         $result | Add-Member -NotePropertyName Warnings -NotePropertyValue $warnings
         Write-IDocLog -Message "$($warnings.Count) waarschuwingen" -LogPath $logPath
+
+        # --- 7. Wijzigingen sinds de vorige snapshot -------------------------
+
+        Write-Progress -Activity $activity -Status 'Vergelijken met de vorige snapshot' -PercentComplete 98
+        $snapshotPath = $config.SnapshotPath
+        $previous = $null
+        if ($snapshotPath) {
+            $previous = Get-IDocLatestSnapshot -Path $snapshotPath
+        }
+        else {
+            Write-Warning 'SnapshotPath is leeg in het configbestand: er wordt niet vergeleken en geen snapshot bewaard.'
+            Write-IDocLog -Message 'Geen SnapshotPath: geen vergelijking, geen snapshot' -Level WARNING -LogPath $logPath
+        }
+
+        if ($previous) {
+            $changes = @(Compare-IDocSnapshot -Previous $previous -Current $result)
+            $previousDate = $previous.GeneratedAt
+            Write-IDocLog -Message "$($changes.Count) wijzigingen sinds de snapshot van $previousDate" -LogPath $logPath
+        }
+        else {
+            # Eerste run (of geen leesbare snapshot): niets om mee te vergelijken.
+            $changes = @()
+            $previousDate = $null
+            Write-IDocLog -Message 'Geen vorige snapshot: niet vergeleken' -LogPath $logPath
+        }
+        $result | Add-Member -NotePropertyName Changes -NotePropertyValue $changes
+        $result | Add-Member -NotePropertyName PreviousSnapshot -NotePropertyValue $previousDate
+
+        # Pas na de vergelijking bewaren: anders zou de nieuwe snapshot zelf
+        # de "vorige" zijn.
+        if ($snapshotPath -and -not $NoSnapshot) {
+            try {
+                $snapshotFile = Save-IDocSnapshot -Documentation $result -Path $snapshotPath
+                Write-IDocLog -Message "Snapshot bewaard: $($snapshotFile.FullName)" -LogPath $logPath
+            }
+            catch {
+                # De documentatie is klaar; enkel de volgende vergelijking mist dit.
+                Write-Warning "De snapshot kon niet bewaard worden: $($_.Exception.Message)"
+                Write-IDocLog -Message "Snapshot bewaren mislukt: $($_.Exception.Message)" -Level WARNING -LogPath $logPath
+            }
+        }
 
         Write-Progress -Activity $activity -Completed
         Write-IDocLog -Message 'Documentatie klaar' -LogPath $logPath

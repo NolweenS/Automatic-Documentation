@@ -6,6 +6,7 @@ function Export-IDocReport {
     .DESCRIPTION
         Zet het resultaat van Invoke-IDocDocumentation om naar een HTML-pagina:
         - bovenaan de waarschuwingen, gekleurd volgens hun ernst;
+        - de wijzigingen sinds de vorige snapshot (nieuw, verwijderd, gewijzigd);
         - een overzicht van alle servers en hun status;
         - een sectie per server: systeem, schijven, netwerk, rollen, shares, printers;
         - een sectie Active Directory: gebruikers per OU en groepen met leden;
@@ -80,6 +81,39 @@ function Export-IDocReport {
             -replace '<tr><td>Hoog</td>', '<tr class="hoog"><td>Hoog</td>' `
             -replace '<tr><td>Middel</td>', '<tr class="middel"><td>Middel</td>' `
             -replace '<tr><td>Laag</td>', '<tr class="laag"><td>Laag</td>'
+
+        # --- Wijzigingen sinds de vorige snapshot ----------------------------
+
+        $changes = @($Documentation.Changes | Where-Object { $null -ne $_ })
+        $changeCount = $changes.Count
+
+        if (-not $Documentation.PreviousSnapshot) {
+            $changeSection = '<p class="leeg">Eerste documentatie: er is nog geen vorige snapshot om mee te vergelijken.</p>'
+        }
+        else {
+            # [datetime]: uit JSON is de datum tekst in PowerShell 5.1, en al
+            # een datum in PowerShell 7. Zo werkt het in beide.
+            $since = ([datetime]$Documentation.PreviousSnapshot).ToString('dd/MM/yyyy HH:mm')
+
+            if ($changeCount -eq 0) {
+                $changeSection = "<p class=""leeg"">Geen wijzigingen sinds $since.</p>"
+            }
+            else {
+                # Gesorteerd, zodat de wijzigingen van een server bij elkaar staan.
+                $sorted = $changes | Sort-Object Category, ComputerName, Subject, Property
+                $changeTable = ConvertTo-IDocHtmlTable -Data $sorted `
+                    -Property Change, Category, ComputerName, Subject, Property, OldValue, NewValue
+
+                # Een kleur per soort wijziging, zoals bij de waarschuwingen.
+                # Change is de eerste kolom.
+                $changeTable = $changeTable `
+                    -replace '<tr><td>Nieuw</td>', '<tr class="nieuw"><td>Nieuw</td>' `
+                    -replace '<tr><td>Verwijderd</td>', '<tr class="verwijderd"><td>Verwijderd</td>' `
+                    -replace '<tr><td>Gewijzigd</td>', '<tr class="gewijzigd"><td>Gewijzigd</td>'
+
+                $changeSection = "<p>Wijzigingen sinds ${since}:</p>`n$changeTable"
+            }
+        }
 
         # --- Overzicht van de servers ----------------------------------------
 
@@ -184,6 +218,17 @@ $(ConvertTo-IDocHtmlTable -Data $groups -Property Name, OU, GroupScope, MemberCo
         $warningCount = @($Documentation.Warnings).Count
         $serverCount = @($Documentation.Servers).Count
 
+        # Enkelvoud bij 1 (1 server, 1 waarschuwing), anders meervoud (0 of 2 servers).
+        $countText = {
+            param($Count, $Singular, $Plural)
+            if ($Count -eq 1) { "1 $Singular" } else { "$Count $Plural" }
+        }
+        $summary = @(
+            & $countText $serverCount 'server' 'servers'
+            & $countText $warningCount 'waarschuwing' 'waarschuwingen'
+            & $countText $changeCount 'wijziging' 'wijzigingen'
+        ) -join ' &middot; '
+
         $html = @"
 <!DOCTYPE html>
 <html lang="nl">
@@ -218,6 +263,10 @@ $(ConvertTo-IDocHtmlTable -Data $groups -Property Name, OU, GroupScope, MemberCo
   tr.hoog td { background: #f6d5cf; }
   tr.middel td { background: #f8e8c4; }
   tr.laag td { background: var(--creme); }
+  /* Wijzigingen: groen = nieuw, rood = verwijderd, geel = gewijzigd. */
+  tr.nieuw td { background: #dcebd2; }
+  tr.verwijderd td { background: #f6d5cf; }
+  tr.gewijzigd td { background: #f8e8c4; }
   .leeg { color: var(--goud); font-style: italic; }
   .fout { color: #9b2c1f; font-weight: bold; }
   nav ul { columns: 2; }
@@ -227,13 +276,14 @@ $(ConvertTo-IDocHtmlTable -Data $groups -Property Name, OU, GroupScope, MemberCo
 <body>
 <header>
 <h1>InfraDoc &ndash; documentatie van het <span>netwerk</span></h1>
-<p class="sub">Gemaakt op $($generated.ToString('dd/MM/yyyy HH:mm')) &middot; $serverCount servers &middot; $warningCount waarschuwingen</p>
+<p class="sub">Gemaakt op $($generated.ToString('dd/MM/yyyy HH:mm')) &middot; $summary</p>
 </header>
 
 <nav>
 <h2>Inhoud</h2>
 <ul>
 <li><a href="#waarschuwingen">Waarschuwingen</a></li>
+<li><a href="#wijzigingen">Wijzigingen</a></li>
 <li><a href="#overzicht">Overzicht van de servers</a></li>
 $($toc -join "`n")
 <li><a href="#ad">Active Directory</a></li>
@@ -243,6 +293,11 @@ $($toc -join "`n")
 <section id="waarschuwingen">
 <h2>Waarschuwingen</h2>
 $warningTable
+</section>
+
+<section id="wijzigingen">
+<h2>Wijzigingen</h2>
+$changeSection
 </section>
 
 <section id="overzicht">

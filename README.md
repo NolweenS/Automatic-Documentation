@@ -6,7 +6,7 @@ InfraDoc is een PowerShell-module die een Windows-omgeving automatisch inventari
 
 Werkstuk voor het vak *System Automation & Scripting* (Erasmushogeschool Brussel) – Nolween Sine, 2026–2027.
 
-> **Status (22 december 2026):** in ontwikkeling. Het verzamelen van gegevens, het hoofdcommando, de waarschuwingen en het HTML-rapport werken en zijn getest op een labomgeving. Change tracking en parallel scannen volgen. Zie [Stand van zaken](#stand-van-zaken).
+> **Status (24 december 2026):** in ontwikkeling. Het verzamelen van gegevens, het hoofdcommando, de waarschuwingen, het HTML-rapport en change tracking werken en zijn getest op een labomgeving. Parallel scannen volgt. Zie [Stand van zaken](#stand-van-zaken).
 
 ---
 
@@ -43,7 +43,7 @@ InfraDoc beantwoordt drie vragen:
 
 1. **Wat is er?** Alle servers in het domein, met hun systeem, schijven, netwerk, rollen, shares en printers, en alle gebruikers en groepen in Active Directory.
 2. **Wat is er mis?** Waarschuwingen voor risico's en problemen, zoals een bijna volle schijf of een share waar iedereen alles mag.
-3. **Wat is er veranderd?** Een vergelijking met de vorige run *(nog in ontwikkeling)*.
+3. **Wat is er veranderd?** Een vergelijking met de vorige run: nieuwe, verwijderde en gewijzigde servers, schijven, rollen, shares, printers, gebruikers en groepen.
 
 De gebruiker hoeft niet te weten welke servers er zijn: InfraDoc vraagt het zelf aan Active Directory.
 
@@ -79,7 +79,7 @@ De gebruiker hoeft niet te weten welke servers er zijn: InfraDoc vraagt het zelf
 $doc = Invoke-IDocDocumentation -Verbose
 ```
 
-InfraDoc zoekt alle servers in AD, controleert of ze bereikbaar zijn, verzamelt alle gegevens en berekent de waarschuwingen. Een voortgangsbalk toont waar de tool mee bezig is, en elke stap komt in een logbestand.
+InfraDoc zoekt alle servers in AD, controleert of ze bereikbaar zijn, verzamelt alle gegevens, berekent de waarschuwingen en vergelijkt met de vorige run. Daarna bewaart het een nieuwe snapshot. Een voortgangsbalk toont waar de tool mee bezig is, en elke stap komt in een logbestand.
 
 **Het resultaat bekijken:**
 
@@ -88,6 +88,7 @@ $doc.Servers  | Format-Table                                  # welke servers, e
 $doc.Warnings | Format-Table Severity, ComputerName, Message -Wrap   # wat er mis is
 $doc.Disks    | Format-Table ComputerName, Drive, SizeGB, FreePercent
 $doc.Shares   | Format-Table ComputerName, Share, EveryoneRight
+$doc.Changes  | Format-Table Change, Category, ComputerName, Subject, Property, OldValue, NewValue   # wat er veranderd is
 ```
 
 **Een HTML-rapport maken en openen:**
@@ -105,6 +106,12 @@ Of alles in één regel: `Invoke-IDocDocumentation | Export-IDocReport`. Met `-W
 Invoke-IDocDocumentation -ComputerName FS01, SRV01
 ```
 
+**Vergelijken zonder een nieuwe snapshot te bewaren** (bv. voor een test):
+
+```powershell
+Invoke-IDocDocumentation -NoSnapshot
+```
+
 **Help:** elke functie heeft uitleg en voorbeelden.
 
 ```powershell
@@ -118,9 +125,9 @@ Get-Help Get-IDocShareInfo -Examples
 
 | Functie | Wat ze doet |
 |---|---|
-| `Invoke-IDocDocumentation` | Leest het configbestand, bepaalt de servers, controleert de bereikbaarheid, roept alle collectors aan, haalt het AD-overzicht op en berekent de waarschuwingen. Geeft alles terug in één object. |
+| `Invoke-IDocDocumentation` | Leest het configbestand, bepaalt de servers, controleert de bereikbaarheid, roept alle collectors aan, haalt het AD-overzicht op, berekent de waarschuwingen en vergelijkt met de vorige snapshot. Geeft alles terug in één object. Met `-NoSnapshot` wordt er wel vergeleken, maar geen nieuwe snapshot bewaard. |
 
-Het resultaat bevat: `GeneratedAt`, `Config`, `Servers`, `SystemInfo`, `Disks`, `Network`, `Roles`, `Shares`, `Printers`, `ADUsers`, `ADGroups` en `Warnings`.
+Het resultaat bevat: `GeneratedAt`, `Config`, `Servers`, `SystemInfo`, `Disks`, `Network`, `Roles`, `Shares`, `Printers`, `ADUsers`, `ADGroups`, `Warnings`, `Changes` en `PreviousSnapshot` (de datum van de vorige snapshot).
 
 ### Servers vinden
 
@@ -158,6 +165,35 @@ Voorbeeld: `Get-IDocADUserInfo | Group-Object OU` toont de OU-structuur.
 |---|---|
 | `Get-IDocWarning` | Voert alle waarschuwingsregels uit op het resultaat van `Invoke-IDocDocumentation`, de ernstigste eerst |
 
+### Change tracking
+
+| Functie | Wat ze doet |
+|---|---|
+| `Compare-IDocSnapshot` | Vergelijkt een vorige documentatie (een snapshot) met de huidige, en geeft een object per wijziging terug |
+
+Na elke run bewaart InfraDoc een **snapshot**: de gegevens als JSON-bestand in `SnapshotPath`, met de datum en het uur in de naam (`InfraDoc_20261224_165230.json`). De instellingen en de waarschuwingen zitten er niet in. De volgende run vergelijkt met de nieuwste snapshot. Bij de eerste run is er nog niets om mee te vergelijken. Lukt het bewaren niet (bv. geen schrijfrechten), dan volgt een waarschuwing, maar de documentatie stopt niet.
+
+Elke wijziging heeft: `Change` (`Nieuw`, `Verwijderd` of `Gewijzigd`), `Category`, `ComputerName`, `Subject`, `Property`, `OldValue` en `NewValue`.
+
+| Onderdeel | Herkend aan | Vergeleken eigenschappen |
+|---|---|---|
+| Servers | naam | status (bv. OK → Onbereikbaar) |
+| Systeem | server | OS, CPU, geheugen |
+| Schijven | server + schijf | label, grootte |
+| Netwerk | server + adapter | IP, subnetmasker, gateway, DNS, DHCP |
+| Rollen | server + naam | nieuw of verwijderd |
+| Shares | server + share | pad, rechten |
+| Printers | server + printer | stuurprogramma, poort, gedeeld |
+| Gebruikers | naam | OU, ingeschakeld, groepen |
+| Groepen | naam | leden |
+
+Wat **niet** vergeleken wordt, om valse meldingen te vermijden:
+
+- waarden die bij elke run anders zijn: vrije ruimte, laatste herstart, laatste aanmelding, status van een printer;
+- de gegevens van een server die in een van de twee runs niet bereikbaar was. Anders zouden al zijn schijven en rollen als "Verwijderd" verschijnen. De wijziging van de status zelf wordt wel gemeld;
+- Active Directory, als de gebruikers in een van de twee runs ontbreken (bv. geen ActiveDirectory-module);
+- printers die RDP doorgeeft (poort `TS...`): die krijgen bij elke RDP-sessie een ander nummer.
+
 ### Rapport
 
 | Functie | Wat ze doet |
@@ -167,7 +203,9 @@ Voorbeeld: `Get-IDocADUserInfo | Group-Object OU` toont de OU-structuur.
 Wat er in het rapport staat:
 
 - een inhoudstafel met een link naar elke server;
+- bovenaan een teller: het aantal servers, waarschuwingen en wijzigingen;
 - de waarschuwingen, met een kleur per ernst (rood = Hoog, geel = Middel, zand = Laag);
+- de wijzigingen sinds de vorige snapshot, met een kleur per soort (groen = Nieuw, rood = Verwijderd, geel = Gewijzigd). Bij de eerste run meldt het rapport dat er nog niets te vergelijken is;
 - een overzicht van alle servers: status, OS, CPU, geheugen, laatste herstart;
 - een sectie per server: schijven, netwerk, rollen, shares en printers. Een onbereikbare server krijgt een rode melding;
 - Active Directory: de gebruikers per OU, en de groepen die leden hebben.
@@ -234,7 +272,7 @@ Automatic-Documentation\
    └─ stand-van-zaken.md           stand van zaken voor het coachingmoment (16 december)
 ```
 
-- **Public / Private:** enkel de functies in `Public` staan in `FunctionsToExport` en zijn zichtbaar voor de gebruiker. `Private` bevat de hulpfuncties (`New-IDocCimParameter`, `Assert-IDocADModule`, `Get-IDocConfig`, `Write-IDocLog`, `ConvertTo-IDocHtmlTable`, `Test-IDocNameMatch`) en de waarschuwingsregels.
+- **Public / Private:** enkel de functies in `Public` staan in `FunctionsToExport` en zijn zichtbaar voor de gebruiker. `Private` bevat de hulpfuncties (`New-IDocCimParameter`, `Assert-IDocADModule`, `Get-IDocConfig`, `Write-IDocLog`, `ConvertTo-IDocHtmlTable`, `Test-IDocNameMatch`, `Save-IDocSnapshot`, `Get-IDocLatestSnapshot`) en de waarschuwingsregels.
 - **Elke functie in een eigen bestand.** De `.psm1` laadt ze automatisch: een nieuwe functie toevoegen vraagt geen aanpassing aan de `.psm1`.
 - **Prefix `IDoc`** in alle functienamen, om naamconflicten met andere modules te vermijden. `AD` viel af, omdat de ActiveDirectory-module die al gebruikt.
 
@@ -245,9 +283,10 @@ Invoke-Pester .\tests -Output Detailed
 Invoke-ScriptAnalyzer -Path .\InfraDoc -Recurse
 ```
 
-- **Ruim 130 Pester-tests**, allemaal groen. PSScriptAnalyzer vindt niets (met een paar gedocumenteerde uitzonderingen, telkens met de reden in de code).
+- **Ruim 160 Pester-tests**, allemaal groen. PSScriptAnalyzer vindt niets (met een paar gedocumenteerde uitzonderingen, telkens met de reden in de code).
 - **Mocks** vervangen `Get-CimInstance`, de SMB- en AD-commando's door nepdata, zodat de tests ook zonder lab draaien. Voor de AD-commando's maken de tests een **stub** aan, omdat Pester geen commando kan mocken dat niet bestaat.
-- De tests controleren niet enkel het normale geval, maar ook **wat er misgaat**: een offline server, foute invoer, een kapot configbestand, AD dat niet bereikbaar is.
+- De tests controleren niet enkel het normale geval, maar ook **wat er misgaat**: een offline server, foute invoer, een kapot configbestand of een kapotte snapshot, AD dat niet bereikbaar is, een snapshot die niet bewaard kan worden.
+- Voor de snapshots gebruiken de tests `$TestDrive`, een tijdelijke map van Pester, zodat er niets op de echte schijf terechtkomt.
 - Elke functie is ook getest in **PowerShell 5.1** en op de **labomgeving**.
 
 ## Labomgeving
@@ -296,6 +335,8 @@ Een overzicht van de keuzes. Waar een design-test uitgevoerd is, staat die erond
 | Rollen | `Win32_ServerFeature` (CIM) | `Get-WindowsFeature` | Werkt op afstand via CIM, zoals de andere collectors |
 | Shares | `Get-SmbShare` + zelf filteren | `Get-SmbShare -Special $false` | De tweede geeft een fout op een server zonder gewone shares |
 | Rapport | `ConvertTo-Html` + CSS | PSWriteHTML | Ingebouwd, sneller, klein bestand; zie [de design-test](#design-test-html-rapport) |
+| Snapshots | JSON (`ConvertTo-Json`) | `Export-Clixml` | Leesbaar voor een mens en voor andere tools; de datums komen in PowerShell 5.1 als tekst terug, dus die zet ik zelf om met `[datetime]` |
+| Snapshots vergelijken | eigen vergelijking met een opzoektabel per sleutel | `Compare-Object` | `Compare-Object` zegt enkel dat een object anders is, niet welke eigenschap, en ook niet de oude en de nieuwe waarde |
 | Parallel scannen | `Get-CimInstance -ComputerName $servers` | een voor een, `Invoke-Command`, `Start-Job`, `ForEach-Object -Parallel` | Snelst in elke meting, werkt in 5.1, past bij de collectors; zie [de design-test](#design-test-parallel-scannen) |
 
 ### Design-test: HTML-rapport
@@ -366,6 +407,9 @@ verbinding per server die alle collectors kunnen hergebruiken. Daar kan ook
 - **PowerShell 5.1 en tekenset:** bestanden met é of ï moeten als UTF-8 met BOM opgeslagen worden.
 - **Een oude versie in het geheugen:** na een update werkt de nieuwe code pas zeker in een nieuw PowerShell-venster.
 - **Azure for Students:** maar vijf regio's toegestaan (te vinden via Policy → Affectations), en niet elke VM-grootte is overal beschikbaar.
+- **`return $null` geeft echt een `$null` terug.** Bij een kapotte snapshot gaf `Get-IDocLatestSnapshot` daardoor twee dingen terug: de waarschuwing én een `$null`. Een gewone `return` geeft niets terug; wie het resultaat opvangt, krijgt toch `$null`.
+- **JSON en datums:** `ConvertFrom-Json` maakt van een datum een `DateTime` in PowerShell 7, maar laat het tekst in 5.1. Met `[datetime]` werkt het in beide.
+- **Niet elke wijziging is een echte wijziging.** Vrije ruimte, laatste herstart en printers die RDP doorgeeft veranderen bij elke run. Die vergelijkt de tool daarom niet.
 - **De tool vond een echt risico op mijn eigen pc:** een share `Users` met Everyone: Full, die ik daarna verwijderd heb.
 
 ## Beperkingen
@@ -374,6 +418,8 @@ verbinding per server die alle collectors kunnen hergebruiken. Daar kan ook
 - InfraDoc vindt enkel servers die lid zijn van het domein. Toestellen buiten het domein (een NAS, een Linux-server) vallen erbuiten.
 - De rechten van shares worden getoond, maar nog niet de NTFS-rechten op de mappen zelf.
 - De servers worden voorlopig een na een gescand.
+- Change tracking vergelijkt enkel met de nieuwste snapshot, niet met een snapshot naar keuze. Oude snapshots worden niet automatisch verwijderd.
+- De wijzigingen tonen ook rollen en printers die het rapport verbergt (`HideFeatures`, `HidePrinters`).
 
 ## Stand van zaken
 
@@ -387,13 +433,13 @@ verbinding per server die alle collectors kunnen hergebruiken. Daar kan ook
 | Hoofdcommando `Invoke-IDocDocumentation` | ✅ Klaar |
 | Waarschuwingen | ✅ Klaar |
 | HTML-rapport `Export-IDocReport` | ✅ Klaar |
-| Change tracking (JSON-snapshots) | ⬜ Gepland |
+| Change tracking (JSON-snapshots, `Compare-IDocSnapshot`) | ✅ Klaar |
 | Parallel scannen en `-Credential` | 🟨 Keuze gemaakt (design-test), inbouwen gepland |
 | Design-tests documenteren | ✅ Rapport en parallel scannen |
 
-De stand van zaken zoals voorgesteld op het coachingmoment van 16 december staat in [docs/stand-van-zaken.md](docs/stand-van-zaken.md). De tabel hierboven is de huidige stand.
+De stand van zaken zoals voorgesteld op het coachingmoment van 16 december staat in [docs/stand-van-zaken.md](docs/stand-van-zaken.md), met bovenaan een update van 24 december. De tabel hierboven is de huidige stand.
 
-**Werkwijze in Git:** een branch per fase (`Phase1/setup`, `Phase2/module-structuur`, `Phase3/collectors`, `Phase4/Hoofdcommando`, ...), die via een pull request naar `main` gaat als alle tests groen zijn.
+**Werkwijze in Git:** een branch per fase (`Phase1/setup`, `Phase2/module-structuur`, `Phase3/collectors`, `Phase4/Hoofdcommando`, `Phase5/rapport`, `phase6/change-tracking`, ...), die via een pull request naar `main` gaat als alle tests groen zijn.
 
 **Mogelijke extra's na het MVP:** interactieve tabellen met PSWriteHTML, een wekelijkse geplande taak, een CI-pipeline met GitHub Actions, NTFS-rechten, een netwerkscan voor toestellen buiten het domein.
 

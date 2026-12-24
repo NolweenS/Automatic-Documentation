@@ -8,6 +8,34 @@
 
 **GitHub-repo:** https://github.com/NolweenS/Automatic-Documentation
 
+## Update 24 december 2026
+
+Sinds het coachingmoment is het MVP bijna af. Enkel parallel scannen en `-Credential` moeten nog ingebouwd worden.
+
+| Onderdeel | Status |
+| --- | --- |
+| `Get-IDocPrinterInfo`, `Get-IDocADUserInfo`, `Get-IDocADGroupInfo` | Klaar, getest op het lab |
+| Configbestand (`.psd1`) met drempelwaarden, standaardwaarden en controle op typfouten | Klaar |
+| Hoofdcommando `Invoke-IDocDocumentation`, met `Write-Progress` en logging | Klaar, getest op het lab |
+| Waarschuwingen (schijfruimte, Everyone, uitgeschakelde accounts in groepen, onbereikbare servers) | Klaar, getest op het lab |
+| HTML-rapport `Export-IDocReport` (`ConvertTo-Html` en CSS) | Klaar, getest op het lab |
+| Change tracking met JSON-snapshots en `Compare-IDocSnapshot` | Klaar, getest op het lab |
+| Design-tests: HTML-rapport en parallel scannen | Uitgevoerd en gedocumenteerd in de README |
+| Parallel scannen en `-Credential` | Keuze gemaakt (CIM met alle servers tegelijk), inbouwen volgt |
+
+**Kwaliteit:** ruim 160 Pester-tests, allemaal groen in PowerShell 7 en 5.1. PSScriptAnalyzer vindt niets in de module en de tests.
+
+**Change tracking** vergelijkt niet enkel lijsten (wat is er nieuw, wat is verwijderd), maar ook eigenschappen, bv. een gebruiker die uitgeschakeld werd of een share met andere rechten. Waarden die bij elke run veranderen (vrije ruimte, laatste herstart) vergelijkt de tool niet, om valse meldingen te vermijden. In plaats van `Compare-Object` gebruik ik een eigen vergelijking: `Compare-Object` zegt niet welke eigenschap veranderd is, en ook niet de oude en de nieuwe waarde.
+
+**Nieuwe planning**
+
+| Periode | Wat |
+| --- | --- |
+| 28 dec – 3 jan | Parallel scannen en `-Credential` inbouwen, testen op het lab |
+| 4 – 8 jan | README afwerken, documentatie, demo voorbereiden |
+
+De rest van dit document is de stand van zaken zoals voorgesteld op 16 december.
+
 ## Kort
 
 InfraDoc is een PowerShell-module die een Windows-omgeving automatisch inventariseert. Op dit moment vindt de module zelf alle servers via Active Directory en beschrijft ze met verschillende collectors. Alles is getest met Pester en op een echte labomgeving in Azure. Het MVP is voor ongeveer de helft af.

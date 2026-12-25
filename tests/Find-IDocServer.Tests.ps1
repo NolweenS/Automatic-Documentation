@@ -16,7 +16,7 @@ BeforeAll {
     if (-not (Get-Command -Name Get-ADComputer -ErrorAction SilentlyContinue)) {
         function global:Get-ADComputer {
             [CmdletBinding()]
-            param($Filter, $Properties, $SearchBase)
+            param($Filter, $Properties, $SearchBase, [System.Management.Automation.PSCredential]$Credential)
         }
         $script:stubCreated = $true
     }
@@ -84,6 +84,25 @@ Describe 'Find-IDocServer' {
             Should -Invoke -ModuleName InfraDoc Get-ADComputer -Scope Context -ParameterFilter {
                 $Filter -eq "OperatingSystem -like '*Server*'"
             }
+        }
+    }
+
+    Context 'Met en zonder -Credential' {
+
+        BeforeAll {
+            Mock -ModuleName InfraDoc Get-ADComputer -MockWith { }
+            # Een account zonder echt wachtwoord: een lege SecureString volstaat.
+            $testAccount = [System.Management.Automation.PSCredential]::new('LAB\testbeheerder', [System.Security.SecureString]::new())
+        }
+
+        It 'geeft het account door aan Get-ADComputer' {
+            Find-IDocServer -Credential $testAccount
+            Should -Invoke -ModuleName InfraDoc Get-ADComputer -Times 1 -Exactly -ParameterFilter { $Credential.UserName -eq 'LAB\testbeheerder' }
+        }
+
+        It 'geeft zonder -Credential niets door: dan geldt het eigen account' {
+            Find-IDocServer
+            Should -Invoke -ModuleName InfraDoc Get-ADComputer -Times 1 -Exactly -ParameterFilter { $null -eq $Credential }
         }
     }
 

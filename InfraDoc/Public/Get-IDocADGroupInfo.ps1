@@ -16,6 +16,10 @@ function Get-IDocADGroupInfo {
     .PARAMETER SearchBase
         Optioneel: zoek enkel groepen in deze OU, bv. 'OU=HR,DC=lab,DC=local'.
 
+    .PARAMETER Credential
+        Optioneel: een ander account voor Active Directory. Standaard het
+        account waarmee je aangemeld bent.
+
     .EXAMPLE
         Get-IDocADGroupInfo | Where-Object MemberCount -gt 0
 
@@ -34,7 +38,11 @@ function Get-IDocADGroupInfo {
     [OutputType([PSCustomObject])]
     param(
         [ValidateNotNullOrEmpty()]
-        [string]$SearchBase
+        [string]$SearchBase,
+
+        [System.Management.Automation.PSCredential]
+        [System.Management.Automation.Credential()]
+        $Credential
     )
 
     Assert-IDocADModule
@@ -48,6 +56,13 @@ function Get-IDocADGroupInfo {
         $groupParams.SearchBase = $SearchBase
     }
 
+    # -Credential enkel meegeven als het ingevuld is, voor beide vragen aan AD.
+    $userParams = @{ Filter = '*'; Properties = 'Enabled'; ErrorAction = 'Stop' }
+    if ($Credential) {
+        $groupParams.Credential = $Credential
+        $userParams.Credential = $Credential
+    }
+
     Write-Verbose 'Groepen en gebruikers ophalen uit Active Directory'
 
     try {
@@ -55,7 +70,7 @@ function Get-IDocADGroupInfo {
         # Alle gebruikers in een keer ophalen, in plaats van per groep
         # opnieuw te vragen wie er lid is: een vraag aan AD in plaats van
         # een vraag per groep (performance).
-        $users = Get-ADUser -Filter '*' -Properties 'Enabled' -ErrorAction Stop
+        $users = Get-ADUser @userParams
     }
     catch {
         throw "Kon Active Directory niet bevragen: $($_.Exception.Message)"

@@ -13,6 +13,11 @@ function Get-IDocDiskInfo {
 
     .PARAMETER ComputerName
         De naam van een of meer computers. Standaard de lokale computer.
+        De computers worden een na een bevraagd.
+
+    .PARAMETER CimSession
+        Een of meer open CIM-sessies (uit New-CimSession). Alle servers worden
+        in een keer bevraagd: zo werkt Invoke-IDocDocumentation.
 
     .EXAMPLE
         Get-IDocDiskInfo
@@ -28,30 +33,40 @@ function Get-IDocDiskInfo {
         PSCustomObject met ComputerName, Status, Drive, Label, SizeGB, FreeGB,
         FreePercent en Error.
     #>
-    [CmdletBinding()]
+    # Twee manieren van aanroepen: met namen of met sessies (zie Get-IDocSystemInfo).
+    [CmdletBinding(DefaultParameterSetName = 'ComputerName')]
     [OutputType([PSCustomObject])]
     param(
-        [Parameter(ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [Parameter(ParameterSetName = 'ComputerName', ValueFromPipeline, ValueFromPipelineByPropertyName)]
         [Alias('Name')]
         [ValidateNotNullOrEmpty()]
-        [string[]]$ComputerName = $env:COMPUTERNAME
+        [string[]]$ComputerName = $env:COMPUTERNAME,
+
+        [Parameter(Mandatory, ParameterSetName = 'CimSession')]
+        [ValidateNotNullOrEmpty()]
+        [Microsoft.Management.Infrastructure.CimSession[]]$CimSession
     )
 
     process {
-        foreach ($computer in $ComputerName) {
+        if ($PSCmdlet.ParameterSetName -eq 'CimSession') {
+            $target = @{ CimSession = $CimSession }
+        }
+        else {
+            $target = @{ ComputerName = $ComputerName }
+        }
 
-            Write-Verbose "Schijven ophalen van $computer"
+        # -Filter "DriveType=3": enkel vaste lokale schijven.
+        # De filter wordt op de computer zelf uitgevoerd, dus er komt
+        # minder data over het netwerk dan met Where-Object achteraf.
+        # De hulpfunctie geeft een object per server: de schijven of de fout.
+        $results = Invoke-IDocCimQuery -ClassName Win32_LogicalDisk -Filter 'DriveType=3' @target
 
-            # De hulpfunctie uit Private maakt de parameters klaar.
-            $cimParams = New-IDocCimParameter -ComputerName $computer
+        foreach ($result in $results) {
 
-            try {
-                # -Filter "DriveType=3": enkel vaste lokale schijven.
-                # De filter wordt op de computer zelf uitgevoerd, dus er komt
-                # minder data over het netwerk dan met Where-Object achteraf.
-                $disks = Get-CimInstance -ClassName Win32_LogicalDisk -Filter 'DriveType=3' @cimParams
+            $computer = $result.ComputerName
 
-                foreach ($disk in $disks) {
+            if (-not $result.Error) {
+                foreach ($disk in $result.Instances) {
 
                     # Delen door 0 vermijden bij een schijf zonder grootte.
                     if ($disk.Size -gt 0) {
@@ -73,8 +88,8 @@ function Get-IDocDiskInfo {
                     }
                 }
             }
-            catch {
-                Write-Warning "Kon schijven van $computer niet ophalen: $($_.Exception.Message)"
+            else {
+                Write-Warning "Kon schijven van $computer niet ophalen: $($result.Error)"
 
                 [PSCustomObject]@{
                     ComputerName = $computer
@@ -84,7 +99,7 @@ function Get-IDocDiskInfo {
                     SizeGB       = $null
                     FreeGB       = $null
                     FreePercent  = $null
-                    Error        = $_.Exception.Message
+                    Error        = $result.Error
                 }
             }
         }

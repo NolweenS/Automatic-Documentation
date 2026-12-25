@@ -14,11 +14,23 @@ function Get-IDocSystemInfo {
 
     .PARAMETER ComputerName
         De naam van een of meer computers. Standaard de lokale computer.
+        De computers worden een na een bevraagd.
+
+    .PARAMETER CimSession
+        Een of meer open CIM-sessies (uit New-CimSession). Alle servers worden
+        in een keer bevraagd: zo werkt Invoke-IDocDocumentation.
 
     .EXAMPLE
         Get-IDocSystemInfo
 
         Haalt de systeeminfo op van de lokale computer.
+
+    .EXAMPLE
+        $sessions = New-CimSession -ComputerName FS01, SRV01
+        Get-IDocSystemInfo -CimSession $sessions
+        $sessions | Remove-CimSession
+
+        Bevraagt FS01 en SRV01 tegelijk, via sessies.
 
     .EXAMPLE
         Get-IDocSystemInfo -ComputerName FS01, SRV01
@@ -34,32 +46,55 @@ function Get-IDocSystemInfo {
         PSCustomObject met ComputerName, Status, OS, Version, LastBoot, Domain,
         CPU, Cores, MemoryGB en Error.
     #>
-    [CmdletBinding()]
+    # Twee manieren van aanroepen (parameter sets): met namen of met sessies.
+    # Zonder iets op te geven geldt ComputerName (de eigen computer).
+    [CmdletBinding(DefaultParameterSetName = 'ComputerName')]
     [OutputType([PSCustomObject])]
     param(
         # ValueFromPipeline: namen kunnen via de pipeline binnenkomen.
         # ValueFromPipelineByPropertyName: objecten met een eigenschap
         # ComputerName (of Name, via de alias) werken ook, bv. de uitvoer
         # van Get-ADComputer.
-        [Parameter(ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [Parameter(ParameterSetName = 'ComputerName', ValueFromPipeline, ValueFromPipelineByPropertyName)]
         [Alias('Name')]
         [ValidateNotNullOrEmpty()]
-        [string[]]$ComputerName = $env:COMPUTERNAME
+        [string[]]$ComputerName = $env:COMPUTERNAME,
+
+        [Parameter(Mandatory, ParameterSetName = 'CimSession')]
+        [ValidateNotNullOrEmpty()]
+        [Microsoft.Management.Infrastructure.CimSession[]]$CimSession
     )
 
     # process { } wordt uitgevoerd voor elk object dat via de pipeline binnenkomt.
     process {
-        foreach ($computer in $ComputerName) {
+        # Welke servers: de namen of de sessies. Splatting geeft het juiste
+        # door aan de hulpfunctie Invoke-IDocCimQuery.
+        if ($PSCmdlet.ParameterSetName -eq 'CimSession') {
+            $target = @{ CimSession = $CimSession }
+        }
+        else {
+            $target = @{ ComputerName = $ComputerName }
+        }
 
-            Write-Verbose "Systeeminfo ophalen van $computer"
+        # Drie klassen, elk in een keer voor alle servers. De hulpfunctie geeft
+        # per server een object terug, telkens in dezelfde volgorde: plaats $i
+        # is dus in alle drie de lijsten dezelfde server.
+        $osResults  = @(Invoke-IDocCimQuery -ClassName Win32_OperatingSystem @target)
+        $csResults  = @(Invoke-IDocCimQuery -ClassName Win32_ComputerSystem  @target)
+        $cpuResults = @(Invoke-IDocCimQuery -ClassName Win32_Processor       @target)
 
-            # De hulpfunctie uit Private maakt de parameters klaar (splatting).
-            $cimParams = New-IDocCimParameter -ComputerName $computer
+        for ($i = 0; $i -lt $osResults.Count; $i++) {
 
-            try {
-                $os  = Get-CimInstance -ClassName Win32_OperatingSystem @cimParams
-                $cs  = Get-CimInstance -ClassName Win32_ComputerSystem  @cimParams
-                $cpu = Get-CimInstance -ClassName Win32_Processor       @cimParams
+            $computer = $osResults[$i].ComputerName
+
+            # De eerste fout van de drie, als er een is.
+            $errorText = @($osResults[$i].Error, $csResults[$i].Error, $cpuResults[$i].Error) |
+                Where-Object { $_ } | Select-Object -First 1
+
+            if (-not $errorText) {
+                $os  = $osResults[$i].Instances | Select-Object -First 1
+                $cs  = $csResults[$i].Instances | Select-Object -First 1
+                $cpu = $cpuResults[$i].Instances
 
                 [PSCustomObject]@{
                     ComputerName = $computer
@@ -77,8 +112,8 @@ function Get-IDocSystemInfo {
                     Error        = $null
                 }
             }
-            catch {
-                Write-Warning "Kon systeeminfo van $computer niet ophalen: $($_.Exception.Message)"
+            else {
+                Write-Warning "Kon systeeminfo van $computer niet ophalen: $errorText"
 
                 # Toch een object teruggeven, met dezelfde eigenschappen,
                 # zodat het rapport de computer als 'Onbereikbaar' kan tonen.
@@ -92,7 +127,7 @@ function Get-IDocSystemInfo {
                     CPU          = $null
                     Cores        = $null
                     MemoryGB     = $null
-                    Error        = $_.Exception.Message
+                    Error        = $errorText
                 }
             }
         }

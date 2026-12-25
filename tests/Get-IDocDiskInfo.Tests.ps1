@@ -7,6 +7,7 @@ param()
 
 BeforeAll {
     Import-Module "$PSScriptRoot\..\InfraDoc\InfraDoc.psd1" -Force
+    . "$PSScriptRoot\TestHelper.ps1"
 }
 
 Describe 'Get-IDocDiskInfo' {
@@ -74,6 +75,41 @@ Describe 'Get-IDocDiskInfo' {
 
         It 'bewaart de foutmelding' {
             $result.Error | Should -Match 'WinRM'
+        }
+    }
+
+    Context 'Met -CimSession: twee servers, waarvan een een fout geeft' {
+
+        BeforeAll {
+            # Sessie-objecten zonder verbinding; zie Get-IDocSystemInfo.Tests.ps1.
+            $sessions = @(New-CimSession -ComputerName 'FS01', 'SRV01' -SkipTestConnection)
+
+            Mock -ModuleName InfraDoc Get-CimInstance -MockWith {
+                [PSCustomObject]@{ PSComputerName = 'FS01'; DeviceID = 'C:'; VolumeName = 'Windows'; Size = 100GB; FreeSpace = 25GB }
+                [PSCustomObject]@{ PSComputerName = 'FS01'; DeviceID = 'F:'; VolumeName = 'Data';    Size = 32GB;  FreeSpace = 1.6GB }
+                Get-TestCimError -ComputerName 'SRV01' -Message 'WinRM cannot complete the operation'
+            }
+
+            $result = Get-IDocDiskInfo -CimSession $sessions -WarningAction SilentlyContinue
+        }
+
+        AfterAll {
+            $sessions | Remove-CimSession
+        }
+
+        It 'documenteert de schijven van de server die antwoordt' {
+            @($result | Where-Object ComputerName -eq 'FS01').Count | Should -Be 2
+            ($result | Where-Object Drive -eq 'F:').FreePercent | Should -Be 5
+        }
+
+        It 'geeft de andere server de status Onbereikbaar, met de melding' {
+            $srv01 = $result | Where-Object ComputerName -eq 'SRV01'
+            $srv01.Status | Should -Be 'Onbereikbaar'
+            $srv01.Error | Should -Match 'WinRM'
+        }
+
+        It 'vraagt de schijven een keer op, voor beide servers samen' {
+            Should -Invoke -ModuleName InfraDoc Get-CimInstance -Scope Context -Times 1 -Exactly -ParameterFilter { $CimSession.Count -eq 2 }
         }
     }
 }

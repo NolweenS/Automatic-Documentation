@@ -12,7 +12,12 @@ function Invoke-IDocDocumentation {
         3. controleert per server of hij bereikbaar is. Een onbereikbare server
            wordt overgeslagen en gemarkeerd als 'Onbereikbaar', of als
            'Mogelijk verouderd account' als hij zich al lang niet meer aanmeldde;
-        4. roept alle collectors aan voor de bereikbare servers;
+        4. opent een keer een CIM-sessie per bereikbare server (voor de eigen
+           computer via DCOM, zodat geen WinRM nodig is) en roept alle
+           collectors aan met die sessies. Elke collector bevraagt alle servers
+           tegelijk, in groepjes van ThrottleLimit (configbestand). Dat is de
+           keuze uit de design-test (README, "Design-test: parallel scannen").
+           De sessies worden altijd gesloten, ook bij een fout;
         5. haalt de gebruikers en groepen uit Active Directory, als de
            ActiveDirectory-module beschikbaar is;
         6. zoekt de waarschuwingen;
@@ -33,6 +38,11 @@ function Invoke-IDocDocumentation {
         Wel vergelijken met de vorige snapshot, maar geen nieuwe bewaren.
         Handig voor een test, zodat die de reeks snapshots niet verandert.
 
+    .PARAMETER Credential
+        Optioneel: een ander account voor de servers en Active Directory.
+        Standaard het account waarmee je aangemeld bent. Het wachtwoord komt
+        nooit in het logbestand of in een snapshot.
+
     .EXAMPLE
         Invoke-IDocDocumentation
 
@@ -43,6 +53,11 @@ function Invoke-IDocDocumentation {
         $doc.Changes | Format-Table
 
         Toont wat er veranderd is sinds de vorige snapshot, zonder een nieuwe te bewaren.
+
+    .EXAMPLE
+        Invoke-IDocDocumentation -Credential (Get-Credential)
+
+        Vraagt een gebruikersnaam en wachtwoord, en documenteert met dat account.
 
     .EXAMPLE
         $doc = Invoke-IDocDocumentation -ComputerName FS01, SRV01
@@ -64,7 +79,13 @@ function Invoke-IDocDocumentation {
         [ValidateNotNullOrEmpty()]
         [string]$ConfigPath,
 
-        [switch]$NoSnapshot
+        [switch]$NoSnapshot,
+
+        # [Credential()]: je mag ook enkel een gebruikersnaam geven, dan vraagt
+        # PowerShell zelf het wachtwoord.
+        [System.Management.Automation.PSCredential]
+        [System.Management.Automation.Credential()]
+        $Credential
     )
 
     # --- 1. Configbestand ----------------------------------------------------
@@ -80,6 +101,17 @@ function Invoke-IDocDocumentation {
     Write-IDocLog -Message 'Documentatie gestart' -LogPath $logPath
 
     $activity = 'InfraDoc: documentatie'
+
+    # -Credential enkel doorgeven als het ingevuld is (splatting). Zonder
+    # -Credential gebruikt elke functie het account waarmee je aangemeld bent.
+    # Het wachtwoord zelf komt nergens in het log of in het resultaat.
+    $credentialParams = @{}
+    if ($Credential) {
+        $credentialParams.Credential = $Credential
+    }
+
+    # De sessies staan buiten try, zodat finally ze altijd kan sluiten.
+    $sessions = @()
 
     try {
         # --- 2. Welke servers? -----------------------------------------------
@@ -103,7 +135,7 @@ function Invoke-IDocDocumentation {
             if ($config.SearchBase) {
                 $findParams.SearchBase = $config.SearchBase
             }
-            $found = Find-IDocServer @findParams
+            $found = Find-IDocServer @findParams @credentialParams
             foreach ($server in $found) {
                 $adServers[$server.Name] = $server
             }
@@ -132,7 +164,15 @@ function Invoke-IDocDocumentation {
 
             try {
                 if ($isRemote) {
-                    Test-WSMan -ComputerName $server -ErrorAction Stop | Out-Null
+                    # Met een ander account moet Test-WSMan zich aanmelden:
+                    # -Authentication Default (zonder doet Test-WSMan een
+                    # anonieme test, en dan mag er geen -Credential bij).
+                    $wsmanParams = @{ ComputerName = $server; ErrorAction = 'Stop' }
+                    if ($Credential) {
+                        $wsmanParams.Credential = $Credential
+                        $wsmanParams.Authentication = 'Default'
+                    }
+                    Test-WSMan @wsmanParams | Out-Null
                 }
                 $status = 'OK'
                 $errorText = $null
@@ -167,9 +207,65 @@ function Invoke-IDocDocumentation {
         }
 
         $reachable = @($serverStatus | Where-Object Status -eq 'OK' | Select-Object -ExpandProperty Name)
-        Write-IDocLog -Message "$($reachable.Count) van de $(@($servers).Count) servers bereikbaar" -LogPath $logPath
 
-        # --- 4. Collectors ---------------------------------------------------
+        # --- 4. Sessies openen -----------------------------------------------
+
+        # Een keer een CIM-sessie per server, die alle collectors hergebruiken.
+        # Met de sessies bevraagt een collector alle servers in een aanroep:
+        # de snelste optie uit de design-test (README, "Design-test: parallel
+        # scannen"), en het werkt ook in PowerShell 5.1.
+        Write-Progress -Activity $activity -Status 'Verbindingen openen' -PercentComplete 15
+
+        $remote = @($reachable | Where-Object { (New-IDocCimParameter -ComputerName $_).ContainsKey('ComputerName') })
+        $local = @($reachable | Where-Object { $remote -notcontains $_ })
+
+        # -ErrorAction Continue: lukt een sessie niet, dan gaan de andere servers
+        # gewoon verder. 2>&1 stuurt de fouten mee naar de gewone uitvoer; daarna
+        # scheid ik sessies en fouten op type (zoals in Invoke-IDocCimQuery).
+        # -Verbose:$false: zonder dit toont New-CimSession bij -Verbose zelf
+        # meldingen als "Operation '' complete.".
+        $output = @()
+        if ($remote.Count -gt 0) {
+            $output += @(New-CimSession -ComputerName $remote @credentialParams -Verbose:$false -ErrorAction Continue 2>&1)
+        }
+        if ($local.Count -gt 0) {
+            # De eigen computer via DCOM: dat werkt ook op een pc zonder WinRM.
+            # Geen -Credential: Windows aanvaardt geen ander account voor een
+            # verbinding met de computer zelf.
+            $dcom = New-CimSessionOption -Protocol Dcom
+            $output += @(New-CimSession -ComputerName $local -SessionOption $dcom -Verbose:$false -ErrorAction Continue 2>&1)
+        }
+        $sessionErrors = @($output | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
+        $sessions = @($output | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] })
+
+        # Een server zonder sessie is toch niet bereikbaar. Elke fout weet van
+        # welke server ze komt (OriginInfo.PSComputerName).
+        $sessionNames = @($sessions | ForEach-Object { $_.ComputerName })
+        foreach ($status in @($serverStatus | Where-Object Status -eq 'OK')) {
+            if ($sessionNames -notcontains $status.Name) {
+                $sessionError = $sessionErrors | Where-Object { $_.OriginInfo.PSComputerName -eq $status.Name } | Select-Object -First 1
+                $status.Status = 'Onbereikbaar'
+                if ($sessionError) {
+                    $status.Error = $sessionError.Exception.Message
+                }
+                else {
+                    $status.Error = 'Er kon geen CIM-sessie geopend worden.'
+                }
+                Write-IDocLog -Message "$($status.Name) is niet bereikbaar (geen sessie): $($status.Error)" -Level WARNING -LogPath $logPath
+            }
+        }
+
+        Write-IDocLog -Message "$($sessions.Count) van de $(@($servers).Count) servers bereikbaar" -LogPath $logPath
+
+        # ThrottleLimit: hoeveel servers een collector tegelijk bevraagt.
+        # Get-CimInstance heeft zelf geen -ThrottleLimit, dus ik geef de
+        # sessies in groepjes van die grootte door.
+        $throttle = [int]$config.ThrottleLimit
+        if ($throttle -lt 1) {
+            $throttle = 10
+        }
+
+        # --- 5. Collectors ---------------------------------------------------
 
         # Een lijst van stappen: naam voor de voortgangsbalk, naam van de
         # eigenschap in het resultaat, en de functie die aangeroepen wordt.
@@ -190,24 +286,26 @@ function Invoke-IDocDocumentation {
             $percent = 10 + [int](70 * $stepNumber / $steps.Count)
             Write-Progress -Activity $activity -Status $step.Status -PercentComplete $percent
 
-            if ($reachable.Count -gt 0) {
-                # & roept een functie aan waarvan de naam in een variabele staat.
-                $data[$step.Key] = @(& $step.Command -ComputerName $reachable)
-            }
-            else {
-                $data[$step.Key] = @()
-            }
+            # Per groepje van $throttle sessies een aanroep. Met 3 servers en
+            # ThrottleLimit 10 is dat gewoon een aanroep voor alle servers.
+            # & roept een functie aan waarvan de naam in een variabele staat.
+            $data[$step.Key] = @(
+                for ($i = 0; $i -lt $sessions.Count; $i += $throttle) {
+                    $last = [Math]::Min($i + $throttle, $sessions.Count) - 1
+                    & $step.Command -CimSession $sessions[$i..$last]
+                }
+            )
             Write-IDocLog -Message "$($step.Status): $($data[$step.Key].Count) resultaten" -LogPath $logPath
         }
 
-        # --- 5. Active Directory ---------------------------------------------
+        # --- 6. Active Directory ---------------------------------------------
 
         Write-Progress -Activity $activity -Status 'Gebruikers en groepen ophalen' -PercentComplete 90
 
         if (Get-Command -Name Get-ADUser -ErrorAction SilentlyContinue) {
             try {
-                $data.ADUsers = @(Get-IDocADUserInfo)
-                $data.ADGroups = @(Get-IDocADGroupInfo)
+                $data.ADUsers = @(Get-IDocADUserInfo @credentialParams)
+                $data.ADGroups = @(Get-IDocADGroupInfo @credentialParams)
                 Write-IDocLog -Message "AD: $($data.ADUsers.Count) gebruikers, $($data.ADGroups.Count) groepen" -LogPath $logPath
             }
             catch {
@@ -243,7 +341,7 @@ function Invoke-IDocDocumentation {
             ADGroups    = $data.ADGroups
         }
 
-        # --- 6. Waarschuwingen -----------------------------------------------
+        # --- 7. Waarschuwingen -----------------------------------------------
 
         # De waarschuwingen berekenen op de verzamelde gegevens en toevoegen aan het resultaat.
         # Add-Member voegt een eigenschap toe aan een object dat al bestaat.
@@ -252,7 +350,7 @@ function Invoke-IDocDocumentation {
         $result | Add-Member -NotePropertyName Warnings -NotePropertyValue $warnings
         Write-IDocLog -Message "$($warnings.Count) waarschuwingen" -LogPath $logPath
 
-        # --- 7. Wijzigingen sinds de vorige snapshot -------------------------
+        # --- 8. Wijzigingen sinds de vorige snapshot -------------------------
 
         Write-Progress -Activity $activity -Status 'Vergelijken met de vorige snapshot' -PercentComplete 98
         $snapshotPath = $config.SnapshotPath
@@ -304,5 +402,13 @@ function Invoke-IDocDocumentation {
         Write-IDocLog -Message "Documentatie gestopt: $($_.Exception.Message)" -Level ERROR -LogPath $logPath
         Write-Progress -Activity $activity -Completed
         throw
+    }
+    finally {
+        # finally wordt ALTIJD uitgevoerd, met of zonder fout: zo blijft er
+        # nooit een open sessie hangen op een server.
+        if ($sessions.Count -gt 0) {
+            Remove-CimSession -CimSession $sessions -Verbose:$false -ErrorAction SilentlyContinue
+            Write-IDocLog -Message "$($sessions.Count) sessies gesloten" -LogPath $logPath
+        }
     }
 }

@@ -14,6 +14,11 @@
 
     .PARAMETER ComputerName
         De naam van een of meer computers. Standaard de lokale computer.
+        De computers worden een na een bevraagd.
+
+    .PARAMETER CimSession
+        Een of meer open CIM-sessies (uit New-CimSession). Alle servers worden
+        in een keer bevraagd: zo werkt Invoke-IDocDocumentation.
 
     .EXAMPLE
         Get-IDocRoleInfo -ComputerName DC01
@@ -28,26 +33,36 @@
     .OUTPUTS
         PSCustomObject met ComputerName, Status, FeatureId, Name, IsTopLevel en Error.
     #>
-    [CmdletBinding()]
+    # Twee manieren van aanroepen: met namen of met sessies (zie Get-IDocSystemInfo).
+    [CmdletBinding(DefaultParameterSetName = 'ComputerName')]
     [OutputType([PSCustomObject])]
     param(
-        [Parameter(ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [Parameter(ParameterSetName = 'ComputerName', ValueFromPipeline, ValueFromPipelineByPropertyName)]
         [Alias('Name')]
         [ValidateNotNullOrEmpty()]
-        [string[]]$ComputerName = $env:COMPUTERNAME
+        [string[]]$ComputerName = $env:COMPUTERNAME,
+
+        [Parameter(Mandatory, ParameterSetName = 'CimSession')]
+        [ValidateNotNullOrEmpty()]
+        [Microsoft.Management.Infrastructure.CimSession[]]$CimSession
     )
 
     process {
-        foreach ($computer in $ComputerName) {
+        if ($PSCmdlet.ParameterSetName -eq 'CimSession') {
+            $target = @{ CimSession = $CimSession }
+        }
+        else {
+            $target = @{ ComputerName = $ComputerName }
+        }
 
-            Write-Verbose "Rollen ophalen van $computer"
+        $results = Invoke-IDocCimQuery -ClassName Win32_ServerFeature @target
 
-            $cimParams = New-IDocCimParameter -ComputerName $computer
+        foreach ($result in $results) {
 
-            try {
-                $features = Get-CimInstance -ClassName Win32_ServerFeature @cimParams
+            $computer = $result.ComputerName
 
-                foreach ($feature in $features) {
+            if (-not $result.Error) {
+                foreach ($feature in $result.Instances) {
                     [PSCustomObject]@{
                         ComputerName = $computer
                         Status       = 'OK'
@@ -61,16 +76,16 @@
                     }
                 }
             }
-            catch {
-                # Twee soorten fouten onderscheiden:
+            else {
+                # Twee soorten fouten onderscheiden, per server:
                 # - 'Invalid class': de klasse bestaat niet, dus het is geen Windows Server.
                 # - al het andere: de computer is niet bereikbaar.
-                if ($_.Exception.Message -match 'Invalid class') {
+                if ($result.Error -match 'Invalid class') {
                     Write-Verbose "$computer is geen Windows Server"
                     $status = 'Geen server'
                 }
                 else {
-                    Write-Warning "Kon rollen van $computer niet ophalen: $($_.Exception.Message)"
+                    Write-Warning "Kon rollen van $computer niet ophalen: $($result.Error)"
                     $status = 'Onbereikbaar'
                 }
 
@@ -80,7 +95,7 @@
                     FeatureId    = $null
                     Name         = $null
                     IsTopLevel   = $null
-                    Error        = $_.Exception.Message
+                    Error        = $result.Error
                 }
             }
         }

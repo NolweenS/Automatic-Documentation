@@ -7,6 +7,7 @@ param()
 
 BeforeAll {
     Import-Module "$PSScriptRoot\..\InfraDoc\InfraDoc.psd1" -Force
+    . "$PSScriptRoot\TestHelper.ps1"
 }
 
 Describe 'Get-IDocPrinterInfo' {
@@ -56,6 +57,41 @@ Describe 'Get-IDocPrinterInfo' {
 
         It 'crasht niet en geeft de status Onbereikbaar' {
             $result.Status | Should -Be 'Onbereikbaar'
+        }
+    }
+
+    Context 'Met -CimSession: twee servers, waarvan een een fout geeft' {
+
+        BeforeAll {
+            # Sessie-objecten zonder verbinding; zie Get-IDocSystemInfo.Tests.ps1.
+            $sessions = @(New-CimSession -ComputerName 'SRV01', 'FS01' -SkipTestConnection)
+
+            Mock -ModuleName InfraDoc Get-CimInstance -MockWith {
+                [PSCustomObject]@{ PSComputerName = 'SRV01'; Name = 'HP-Boekhouding'; DriverName = 'Generic / Text Only'; PortName = 'IP_172.16.1.50'; Shared = $true; ShareName = 'HP-Boekhouding'; PrinterStatus = 3 }
+                Get-TestCimError -ComputerName 'FS01' -Message 'WinRM cannot complete the operation'
+            }
+
+            $result = Get-IDocPrinterInfo -CimSession $sessions -WarningAction SilentlyContinue
+        }
+
+        AfterAll {
+            $sessions | Remove-CimSession
+        }
+
+        It 'documenteert de printers van de server die antwoordt' {
+            $printer = $result | Where-Object ComputerName -eq 'SRV01'
+            $printer.Printer | Should -Be 'HP-Boekhouding'
+            $printer.PrinterStatus | Should -Be 'Inactief'
+        }
+
+        It 'geeft de andere server de status Onbereikbaar, met de melding' {
+            $fs01 = $result | Where-Object ComputerName -eq 'FS01'
+            $fs01.Status | Should -Be 'Onbereikbaar'
+            $fs01.Error | Should -Match 'WinRM'
+        }
+
+        It 'vraagt de printers een keer op, voor beide servers samen' {
+            Should -Invoke -ModuleName InfraDoc Get-CimInstance -Scope Context -Times 1 -Exactly -ParameterFilter { $CimSession.Count -eq 2 }
         }
     }
 }

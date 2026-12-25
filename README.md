@@ -6,7 +6,7 @@ InfraDoc is een PowerShell-module die een Windows-omgeving automatisch inventari
 
 Werkstuk voor het vak *System Automation & Scripting* (Erasmushogeschool Brussel) – Nolween Sine, 2026–2027.
 
-> **Status (24 december 2026):** in ontwikkeling. Het verzamelen van gegevens, het hoofdcommando, de waarschuwingen, het HTML-rapport en change tracking werken en zijn getest op een labomgeving. Parallel scannen volgt. Zie [Stand van zaken](#stand-van-zaken).
+> **Status (25 december 2026):** het MVP is klaar. Het verzamelen van gegevens, het hoofdcommando, parallel scannen, `-Credential`, de waarschuwingen, het HTML-rapport en change tracking werken en zijn getest op een labomgeving. Zie [Stand van zaken](#stand-van-zaken).
 
 ---
 
@@ -51,7 +51,7 @@ De gebruiker hoeft niet te weten welke servers er zijn: InfraDoc vraagt het zelf
 
 - **PowerShell 5.1** (standaard op Windows Server) of **PowerShell 7**
 - **ActiveDirectory-module** (RSAT) voor het zoeken van servers en het AD-overzicht. Op een domeincontroller is die er al.
-- **PowerShell Remoting (WinRM)** naar de servers. Op Windows Server staat dat standaard aan.
+- **PowerShell Remoting (WinRM)** naar de servers. Op Windows Server staat dat standaard aan. Voor de eigen computer is het niet nodig: daar gebruikt InfraDoc DCOM.
 - Een account met **beheerdersrechten** op de servers en leesrechten in Active Directory
 - Voor de tests: **Pester 5** of hoger, en **PSScriptAnalyzer**
 
@@ -106,6 +106,12 @@ Of alles in één regel: `Invoke-IDocDocumentation | Export-IDocReport`. Met `-W
 Invoke-IDocDocumentation -ComputerName FS01, SRV01
 ```
 
+**Met een ander account** (PowerShell vraagt de gebruikersnaam en het wachtwoord):
+
+```powershell
+Invoke-IDocDocumentation -Credential (Get-Credential)
+```
+
 **Vergelijken zonder een nieuwe snapshot te bewaren** (bv. voor een test):
 
 ```powershell
@@ -125,7 +131,11 @@ Get-Help Get-IDocShareInfo -Examples
 
 | Functie | Wat ze doet |
 |---|---|
-| `Invoke-IDocDocumentation` | Leest het configbestand, bepaalt de servers, controleert de bereikbaarheid, roept alle collectors aan, haalt het AD-overzicht op, berekent de waarschuwingen en vergelijkt met de vorige snapshot. Geeft alles terug in één object. Met `-NoSnapshot` wordt er wel vergeleken, maar geen nieuwe snapshot bewaard. |
+| `Invoke-IDocDocumentation` | Leest het configbestand, bepaalt de servers, controleert de bereikbaarheid, opent een CIM-sessie per server, roept alle collectors aan, haalt het AD-overzicht op, berekent de waarschuwingen en vergelijkt met de vorige snapshot. Geeft alles terug in één object. Met `-NoSnapshot` wordt er wel vergeleken, maar geen nieuwe snapshot bewaard. Met `-Credential` draait alles met een ander account. |
+
+**Parallel scannen.** `Invoke-IDocDocumentation` opent een keer een CIM-sessie per bereikbare server (WinRM; DCOM voor de eigen computer), geeft die in groepjes van `ThrottleLimit` aan alle collectors, en sluit ze in een `finally`, ook bij een fout. Elke collector bevraagt zo alle servers in één aanroep. Een fout bij een server stopt de andere niet: die server krijgt de status `Onbereikbaar`, met de foutmelding. Zie [het resultaat na het inbouwen](#resultaat-na-het-inbouwen).
+
+**Een ander account.** Met `-Credential` gaat het account naar `Find-IDocServer`, `Test-WSMan`, `New-CimSession` en de AD-collectors, enkel als het ingevuld is. Het account komt nergens in het log, het resultaat of een snapshot.
 
 Het resultaat bevat: `GeneratedAt`, `Config`, `Servers`, `SystemInfo`, `Disks`, `Network`, `Roles`, `Shares`, `Printers`, `ADUsers`, `ADGroups`, `Warnings`, `Changes` en `PreviousSnapshot` (de datum van de vorige snapshot).
 
@@ -137,7 +147,12 @@ Het resultaat bevat: `GeneratedAt`, `Config`, `Servers`, `SystemInfo`, `Disks`, 
 
 ### Collectors (gegevens per server)
 
-Elke collector aanvaardt een of meer servers (`-ComputerName`, ook via de pipeline), en geeft voor een onbereikbare server een object met de status `Onbereikbaar` in plaats van te crashen.
+Elke collector kan op twee manieren aangeroepen worden:
+
+- met `-ComputerName` (ook via de pipeline): de servers een na een, handig om een collector apart te gebruiken;
+- met `-CimSession`: alle servers in één aanroep, via open sessies. Zo werkt `Invoke-IDocDocumentation`.
+
+Voor een onbereikbare server geeft een collector een object met de status `Onbereikbaar` in plaats van te crashen. De uitvoer is in beide gevallen dezelfde.
 
 | Functie | Wat ze verzamelt |
 |---|---|
@@ -148,7 +163,15 @@ Elke collector aanvaardt een of meer servers (`-ComputerName`, ook via de pipeli
 | `Get-IDocShareInfo` | Shares (zonder verborgen beheershares), hun rechten, het type (map of printer) en het recht van Everyone |
 | `Get-IDocPrinterInfo` | Printers, stuurprogramma, poort, of ze gedeeld zijn, en hun status |
 
-Voorbeeld: `Find-IDocServer | Get-IDocDiskInfo | Where-Object FreePercent -lt 10`
+Voorbeelden:
+
+```powershell
+Find-IDocServer | Get-IDocDiskInfo | Where-Object FreePercent -lt 10
+
+$sessions = New-CimSession -ComputerName FS01, SRV01
+Get-IDocRoleInfo -CimSession $sessions      # beide servers tegelijk
+$sessions | Remove-CimSession
+```
 
 ### Active Directory
 
@@ -231,7 +254,7 @@ Alle instellingen staan in `InfraDoc\InfraDoc.config.psd1`, niet in de code. Ont
 | `LogPath` | `C:\InfraDoc\Logs` | Map voor het logbestand (een bestand per dag) |
 | `ComputerName` | leeg | Leeg = alle servers uit AD; ingevuld = enkel deze servers |
 | `SearchBase` | leeg | Enkel servers zoeken in deze OU |
-| `ThrottleLimit` | `10` | Hoeveel servers tegelijk *(voor parallel scannen)* |
+| `ThrottleLimit` | `10` | Hoeveel servers een collector tegelijk bevraagt (de sessies gaan in groepjes van deze grootte naar de collectors) |
 | `DiskFreePercentWarning` | `10` | Waarschuwing onder dit percentage vrije ruimte |
 | `StaleLogonDays` | `90` | Na zoveel dagen zonder aanmelding: mogelijk verouderd account |
 | `HideFeatures` | standaardonderdelen | Rollen die het rapport verbergt (Windows PowerShell, Defender, BitLocker, ...). Jokertekens toegelaten, bv. `'BitLocker*'` |
@@ -272,7 +295,7 @@ Automatic-Documentation\
    └─ stand-van-zaken.md           stand van zaken voor het coachingmoment (16 december)
 ```
 
-- **Public / Private:** enkel de functies in `Public` staan in `FunctionsToExport` en zijn zichtbaar voor de gebruiker. `Private` bevat de hulpfuncties (`New-IDocCimParameter`, `Assert-IDocADModule`, `Get-IDocConfig`, `Write-IDocLog`, `ConvertTo-IDocHtmlTable`, `Test-IDocNameMatch`, `Save-IDocSnapshot`, `Get-IDocLatestSnapshot`) en de waarschuwingsregels.
+- **Public / Private:** enkel de functies in `Public` staan in `FunctionsToExport` en zijn zichtbaar voor de gebruiker. `Private` bevat de hulpfuncties (`New-IDocCimParameter`, `Invoke-IDocCimQuery`, `Assert-IDocADModule`, `Get-IDocConfig`, `Write-IDocLog`, `ConvertTo-IDocHtmlTable`, `Test-IDocNameMatch`, `Save-IDocSnapshot`, `Get-IDocLatestSnapshot`) en de waarschuwingsregels.
 - **Elke functie in een eigen bestand.** De `.psm1` laadt ze automatisch: een nieuwe functie toevoegen vraagt geen aanpassing aan de `.psm1`.
 - **Prefix `IDoc`** in alle functienamen, om naamconflicten met andere modules te vermijden. `AD` viel af, omdat de ActiveDirectory-module die al gebruikt.
 
@@ -283,9 +306,10 @@ Invoke-Pester .\tests -Output Detailed
 Invoke-ScriptAnalyzer -Path .\InfraDoc -Recurse
 ```
 
-- **Ruim 160 Pester-tests**, allemaal groen. PSScriptAnalyzer vindt niets (met een paar gedocumenteerde uitzonderingen, telkens met de reden in de code).
+- **Ruim 200 Pester-tests**, allemaal groen. PSScriptAnalyzer vindt niets (met een paar gedocumenteerde uitzonderingen, telkens met de reden in de code).
 - **Mocks** vervangen `Get-CimInstance`, de SMB- en AD-commando's door nepdata, zodat de tests ook zonder lab draaien. Voor de AD-commando's maken de tests een **stub** aan, omdat Pester geen commando kan mocken dat niet bestaat.
 - De tests controleren niet enkel het normale geval, maar ook **wat er misgaat**: een offline server, foute invoer, een kapot configbestand of een kapotte snapshot, AD dat niet bereikbaar is, een snapshot die niet bewaard kan worden.
+- Voor parallel scannen maken de tests echte sessie-objecten zonder verbinding (`New-CimSession -SkipTestConnection`). Elke collector wordt getest met twee servers waarvan er een een fout geeft: de andere moet toch gedocumenteerd worden. Het hoofdcommando wordt getest op het sluiten van de sessies (ook bij een fout), een server zonder sessie, `ThrottleLimit` en het doorgeven van `-Credential`.
 - Voor de snapshots gebruiken de tests `$TestDrive`, een tijdelijke map van Pester, zodat er niets op de echte schijf terechtkomt.
 - Elke functie is ook getest in **PowerShell 5.1** en op de **labomgeving**.
 
@@ -320,7 +344,7 @@ Alle servers: Windows Server 2025 Datacenter, 2 vCPU en 4 GB RAM.
 | Ontbrekende rechten of modules | Duidelijke melding van wat ontbreekt (bv. RSAT); de rest van de documentatie loopt verder |
 | PowerShell 5.1 versus 7 | Code geschreven voor 5.1, getest in beide versies; bestanden met accenten als UTF-8 met BOM |
 | Gevoelige info in het rapport | Nooit wachtwoorden verzamelen; rapporten, snapshots en logs staan in `.gitignore` |
-| Veel servers maken de scan traag | Gemeten op het lab: een voor een tot 94 s voor drie servers (net na het opstarten), CIM met alle servers tegelijk 0,4 tot 0,6 s. Zie [de design-test](#design-test-parallel-scannen); het inbouwen volgt. |
+| Veel servers maken de scan traag | CIM-sessies voor alle servers tegelijk, in groepjes van `ThrottleLimit`. Gemeten op het lab: de volledige documentatie van drie servers van 7,0 s naar 2,4 s (warm). Zie [de design-test](#design-test-parallel-scannen) en [het resultaat na het inbouwen](#resultaat-na-het-inbouwen). |
 | Valse alarmen | Standaardinstellingen (SYSVOL, printershares, Guest, krbtgt) worden herkend en overgeslagen |
 
 ## Ontwerpkeuzes
@@ -337,7 +361,7 @@ Een overzicht van de keuzes. Waar een design-test uitgevoerd is, staat die erond
 | Rapport | `ConvertTo-Html` + CSS | PSWriteHTML | Ingebouwd, sneller, klein bestand; zie [de design-test](#design-test-html-rapport) |
 | Snapshots | JSON (`ConvertTo-Json`) | `Export-Clixml` | Leesbaar voor een mens en voor andere tools; de datums komen in PowerShell 5.1 als tekst terug, dus die zet ik zelf om met `[datetime]` |
 | Snapshots vergelijken | eigen vergelijking met een opzoektabel per sleutel | `Compare-Object` | `Compare-Object` zegt enkel dat een object anders is, niet welke eigenschap, en ook niet de oude en de nieuwe waarde |
-| Parallel scannen | `Get-CimInstance -ComputerName $servers` | een voor een, `Invoke-Command`, `Start-Job`, `ForEach-Object -Parallel` | Snelst in elke meting, werkt in 5.1, past bij de collectors; zie [de design-test](#design-test-parallel-scannen) |
+| Parallel scannen | `Get-CimInstance -CimSession $sessions` (CIM met alle servers tegelijk) | een voor een, `Invoke-Command`, `Start-Job`, `ForEach-Object -Parallel` | Snelst in elke meting, werkt in 5.1, past bij de collectors; zie [de design-test](#design-test-parallel-scannen) |
 
 ### Design-test: HTML-rapport
 
@@ -400,6 +424,19 @@ tool, want alle collectors gebruiken al CIM. Met `New-CimSession` maak ik een
 verbinding per server die alle collectors kunnen hergebruiken. Daar kan ook
 `-Credential` bij, voor een ander account.
 
+#### Resultaat na het inbouwen
+
+Op het lab met DC01, FS01 en SRV01, de volledige documentatie (`Invoke-IDocDocumentation`):
+
+| Meting | Oud: een server per keer | Nieuw: CIM-sessies tegelijk |
+|---|---|---|
+| Servers net herstart | 164,8 s | 2,7 s (\*) |
+| Warm | 7,0 s | 2,4 s |
+
+\* De oude versie liep eerst en betaalde de opstarttijd van de servers.
+De eerlijke vergelijking is de warme meting: ongeveer 3 keer sneller.
+Beide versies vonden exact hetzelfde (6 schijven, 85 rollen, 8 shares).
+
 ## Geleerd onderweg
 
 - **Het lab vindt fouten die mocks niet vinden.** Mocks testen de code tegen mijn veronderstellingen; een echte omgeving test de veronderstellingen zelf. Voorbeelden: `Get-SmbShare -Special $false` gaf een fout op SRV01 (geen gewone shares), Everyone: Read op SYSVOL, de printershare, en de ruwe XML in de foutmelding van `Test-WSMan`. Voor elke fout kwam er een test bij.
@@ -410,6 +447,9 @@ verbinding per server die alle collectors kunnen hergebruiken. Daar kan ook
 - **`return $null` geeft echt een `$null` terug.** Bij een kapotte snapshot gaf `Get-IDocLatestSnapshot` daardoor twee dingen terug: de waarschuwing én een `$null`. Een gewone `return` geeft niets terug; wie het resultaat opvangt, krijgt toch `$null`.
 - **JSON en datums:** `ConvertFrom-Json` maakt van een datum een `DateTime` in PowerShell 7, maar laat het tekst in 5.1. Met `[datetime]` werkt het in beide.
 - **Niet elke wijziging is een echte wijziging.** Vrije ruimte, laatste herstart en printers die RDP doorgeeft veranderen bij elke run. Die vergelijkt de tool daarom niet.
+- **Elk resultaat en elke fout weet van welke server ze komt.** Bij één aanroep voor alle servers heeft elk resultaat een eigenschap `PSComputerName`, en elke fout `OriginInfo.PSComputerName`. Zo verdeel ik alles weer per server.
+- **Fouten in een mock gedragen zich anders.** Met `-ErrorAction SilentlyContinue -ErrorVariable` kwamen de fouten uit een Pester-mock niet in de variabele terecht. Met `2>&1` komen de fouten tussen de gewone uitvoer, en scheid ik ze op type (`ErrorRecord`). Dat werkt met echte CIM-fouten en met mocks.
+- **Een server net na het opstarten is traag.** De eerste run na een herstart duurde een voor een 164,8 s; daarna 7,0 s. Een eerlijke vergelijking meet daarom beide versies "warm".
 - **De tool vond een echt risico op mijn eigen pc:** een share `Users` met Everyone: Full, die ik daarna verwijderd heb.
 
 ## Beperkingen
@@ -417,7 +457,8 @@ verbinding per server die alle collectors kunnen hergebruiken. Daar kan ook
 - De Everyone-controle zoekt naar de accountnaam `Everyone`. Op een Windows in een andere taal heet die groep anders (bv. `Iedereen`).
 - InfraDoc vindt enkel servers die lid zijn van het domein. Toestellen buiten het domein (een NAS, een Linux-server) vallen erbuiten.
 - De rechten van shares worden getoond, maar nog niet de NTFS-rechten op de mappen zelf.
-- De servers worden voorlopig een na een gescand.
+- De groepjes van `ThrottleLimit` worden na elkaar bevraagd: een groepje wacht op de traagste server erin.
+- `-Credential` geldt niet voor de eigen computer: Windows aanvaardt geen ander account voor een verbinding met zichzelf. Die gebruikt altijd het account waarmee je aangemeld bent.
 - Change tracking vergelijkt enkel met de nieuwste snapshot, niet met een snapshot naar keuze. Oude snapshots worden niet automatisch verwijderd.
 - De wijzigingen tonen ook rollen en printers die het rapport verbergt (`HideFeatures`, `HidePrinters`).
 
@@ -434,14 +475,25 @@ verbinding per server die alle collectors kunnen hergebruiken. Daar kan ook
 | Waarschuwingen | ✅ Klaar |
 | HTML-rapport `Export-IDocReport` | ✅ Klaar |
 | Change tracking (JSON-snapshots, `Compare-IDocSnapshot`) | ✅ Klaar |
-| Parallel scannen en `-Credential` | 🟨 Keuze gemaakt (design-test), inbouwen gepland |
+| Parallel scannen (CIM-sessies) en `-Credential` | ✅ Klaar, getest op het lab (ongeveer 3 keer sneller) |
 | Design-tests documenteren | ✅ Rapport en parallel scannen |
 
-De stand van zaken zoals voorgesteld op het coachingmoment van 16 december staat in [docs/stand-van-zaken.md](docs/stand-van-zaken.md), met bovenaan een update van 24 december. De tabel hierboven is de huidige stand.
+De stand van zaken zoals voorgesteld op het coachingmoment van 16 december staat in [docs/stand-van-zaken.md](docs/stand-van-zaken.md), met bovenaan updates van 24 en 25 december. De tabel hierboven is de huidige stand.
 
-**Werkwijze in Git:** een branch per fase (`Phase1/setup`, `Phase2/module-structuur`, `Phase3/collectors`, `Phase4/Hoofdcommando`, `Phase5/rapport`, `phase6/change-tracking`, ...), die via een pull request naar `main` gaat als alle tests groen zijn.
+**Werkwijze in Git:** een branch per fase (`Phase1/setup`, `Phase2/module-structuur`, `Phase3/collectors`, `Phase4/Hoofdcommando`, `Phase5/rapport`, `phase6/change-tracking`, `Phase7/parallell`), die via een pull request naar `main` gaat als alle tests groen zijn.
 
-**Mogelijke extra's na het MVP:** interactieve tabellen met PSWriteHTML, een wekelijkse geplande taak, een CI-pipeline met GitHub Actions, NTFS-rechten, een netwerkscan voor toestellen buiten het domein.
+**Extra's na het MVP.** Nu het MVP klaar is, werk ik verder aan de extra's uit het [projectvoorstel](docs/voorstel.md):
+
+| Extra | Status |
+|---|---|
+| Extra waarschuwingen, zoals accounts die al meer dan 90 dagen niet aangemeld zijn | 🟨 Gepland |
+| Interactieve tabellen (zoeken, sorteren) met PSWriteHTML | 🟨 Gepland |
+| Wekelijkse geplande taak die de documentatie bijwerkt | 🟨 Gepland |
+| CI-pipeline met GitHub Actions: tests en PSScriptAnalyzer bij elke push | 🟨 Gepland |
+| De outputmap afschermen, zodat enkel beheerders het rapport kunnen lezen | ❔ Nog niet zeker, afhankelijk van de tijd |
+| Netwerkscan voor toestellen buiten het domein | ❔ Nog niet zeker, afhankelijk van de tijd |
+
+Andere ideeën voor later: NTFS-rechten op de mappen van de shares.
 
 ## Gebruik van AI
 

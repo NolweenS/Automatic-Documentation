@@ -8,6 +8,38 @@
 
 **GitHub-repo:** https://github.com/NolweenS/Automatic-Documentation
 
+## Update 25 december 2026
+
+**Het MVP is klaar.** Parallel scannen en `-Credential` zijn ingebouwd en getest op het lab.
+
+**Parallel scannen:** `Invoke-IDocDocumentation` opent een keer een CIM-sessie per bereikbare server (WinRM; DCOM voor de eigen computer), geeft die in groepjes van `ThrottleLimit` aan alle collectors, en sluit ze in een `finally`, ook bij een fout. Een fout bij een server stopt de andere niet. Dat is de keuze uit de design-test (CIM met alle servers tegelijk).
+
+| Meting op het lab (DC01, FS01, SRV01) | Oud: een server per keer | Nieuw: CIM-sessies tegelijk |
+| --- | --- | --- |
+| Servers net herstart | 164,8 s | 2,7 s (\*) |
+| Warm | 7,0 s | 2,4 s |
+
+(\*) De oude versie liep eerst en betaalde de opstarttijd van de servers. De eerlijke vergelijking is de warme meting: ongeveer 3 keer sneller. Beide versies vonden exact hetzelfde (6 schijven, 85 rollen, 8 shares).
+
+**`-Credential`:** de hele documentatie kan met een ander account draaien. Het account gaat enkel mee als het ingevuld is, en wordt nergens bewaard (niet in het log, het resultaat of een snapshot).
+
+**Kwaliteit:** ruim 200 Pester-tests, allemaal groen in PowerShell 7 en 5.1. PSScriptAnalyzer vindt niets in de module en de tests.
+
+**Extra's:** nu het MVP klaar is, werk ik verder aan de extra's uit het projectvoorstel:
+
+* extra waarschuwingen, zoals accounts die al meer dan 90 dagen niet aangemeld zijn;
+* interactieve tabellen (zoeken, sorteren) met PSWriteHTML;
+* een wekelijkse geplande taak die de documentatie bijwerkt;
+* een CI-pipeline met GitHub Actions die de tests en PSScriptAnalyzer draait bij elke push.
+
+Van de laatste twee extra's ben ik nog niet zeker: de outputmap afschermen zodat enkel beheerders het rapport kunnen lezen, en een netwerkscan voor toestellen buiten het domein. Dat hangt af van de tijd die overblijft.
+
+**Planning**
+
+| Periode | Wat |
+| --- | --- |
+| 28 dec – 8 jan | Extra's, README afwerken, documentatie, demo voorbereiden |
+
 ## Update 24 december 2026
 
 Sinds het coachingmoment is het MVP bijna af. Enkel parallel scannen en `-Credential` moeten nog ingebouwd worden.
@@ -21,13 +53,13 @@ Sinds het coachingmoment is het MVP bijna af. Enkel parallel scannen en `-Creden
 | HTML-rapport `Export-IDocReport` (`ConvertTo-Html` en CSS) | Klaar, getest op het lab |
 | Change tracking met JSON-snapshots en `Compare-IDocSnapshot` | Klaar, getest op het lab |
 | Design-tests: HTML-rapport en parallel scannen | Uitgevoerd en gedocumenteerd in de README |
-| Parallel scannen en `-Credential` | Keuze gemaakt (CIM met alle servers tegelijk), inbouwen volgt |
+| Parallel scannen en `-Credential` | Keuze gemaakt (CIM met alle servers tegelijk), inbouwen volgt (klaar op 25 december, zie hierboven) |
 
 **Kwaliteit:** ruim 160 Pester-tests, allemaal groen in PowerShell 7 en 5.1. PSScriptAnalyzer vindt niets in de module en de tests.
 
 **Change tracking** vergelijkt niet enkel lijsten (wat is er nieuw, wat is verwijderd), maar ook eigenschappen, bv. een gebruiker die uitgeschakeld werd of een share met andere rechten. Waarden die bij elke run veranderen (vrije ruimte, laatste herstart) vergelijkt de tool niet, om valse meldingen te vermijden. In plaats van `Compare-Object` gebruik ik een eigen vergelijking: `Compare-Object` zegt niet welke eigenschap veranderd is, en ook niet de oude en de nieuwe waarde.
 
-**Nieuwe planning**
+**Planning op 24 december** (intussen vervangen door de planning hierboven)
 
 | Periode | Wat |
 | --- | --- |
@@ -35,6 +67,8 @@ Sinds het coachingmoment is het MVP bijna af. Enkel parallel scannen en `-Creden
 | 4 – 8 jan | README afwerken, documentatie, demo voorbereiden |
 
 De rest van dit document is de stand van zaken zoals voorgesteld op 16 december.
+
+---
 
 ## Kort
 

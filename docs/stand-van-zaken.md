@@ -4,7 +4,7 @@
 
 **Vak:** System Automation & Scripting
 
-**Datum:** 16 december 2026
+**Datum:** 16 december 2026, bijgewerkt op 25 december 2026
 
 **GitHub-repo:** https://github.com/NolweenS/Automatic-Documentation
 

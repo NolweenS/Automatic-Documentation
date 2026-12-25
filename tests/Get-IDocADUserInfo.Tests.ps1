@@ -15,11 +15,11 @@ BeforeAll {
     # Assert-IDocADModule, Get-ADUser voor de functie zelf.
     $script:stubs = @()
     if (-not (Get-Command -Name Get-ADComputer -ErrorAction SilentlyContinue)) {
-        function global:Get-ADComputer { [CmdletBinding()] param($Filter, $Properties, $SearchBase) }
+        function global:Get-ADComputer { [CmdletBinding()] param($Filter, $Properties, $SearchBase, [System.Management.Automation.PSCredential]$Credential) }
         $script:stubs += 'Get-ADComputer'
     }
     if (-not (Get-Command -Name Get-ADUser -ErrorAction SilentlyContinue)) {
-        function global:Get-ADUser { [CmdletBinding()] param($Filter, $Properties, $SearchBase) }
+        function global:Get-ADUser { [CmdletBinding()] param($Filter, $Properties, $SearchBase, [System.Management.Automation.PSCredential]$Credential) }
         $script:stubs += 'Get-ADUser'
     }
 
@@ -74,6 +74,18 @@ Describe 'Get-IDocADUserInfo' {
 
         It 'laat DaysSinceLogon leeg als de gebruiker zich nooit aanmeldde' {
             ($result | Where-Object Name -eq 'jan.willems').DaysSinceLogon | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'Met -Credential' {
+
+        It 'geeft het account door aan Get-ADUser' {
+            Mock -ModuleName InfraDoc Get-ADUser -MockWith { }
+            # Een account zonder echt wachtwoord: een lege SecureString volstaat.
+            $testAccount = [System.Management.Automation.PSCredential]::new('LAB\testbeheerder', [System.Security.SecureString]::new())
+
+            Get-IDocADUserInfo -Credential $testAccount
+            Should -Invoke -ModuleName InfraDoc Get-ADUser -Times 1 -Exactly -ParameterFilter { $Credential.UserName -eq 'LAB\testbeheerder' }
         }
     }
 

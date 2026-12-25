@@ -12,6 +12,11 @@ function Get-IDocPrinterInfo {
 
     .PARAMETER ComputerName
         De naam van een of meer computers. Standaard de lokale computer.
+        De computers worden een na een bevraagd.
+
+    .PARAMETER CimSession
+        Een of meer open CIM-sessies (uit New-CimSession). Alle servers worden
+        in een keer bevraagd: zo werkt Invoke-IDocDocumentation.
 
     .EXAMPLE
         Get-IDocPrinterInfo -ComputerName SRV01
@@ -27,13 +32,18 @@ function Get-IDocPrinterInfo {
         PSCustomObject met ComputerName, Status, Printer, Driver, Port, Shared,
         ShareName, PrinterStatus en Error.
     #>
-    [CmdletBinding()]
+    # Twee manieren van aanroepen: met namen of met sessies (zie Get-IDocSystemInfo).
+    [CmdletBinding(DefaultParameterSetName = 'ComputerName')]
     [OutputType([PSCustomObject])]
     param(
-        [Parameter(ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [Parameter(ParameterSetName = 'ComputerName', ValueFromPipeline, ValueFromPipelineByPropertyName)]
         [Alias('Name')]
         [ValidateNotNullOrEmpty()]
-        [string[]]$ComputerName = $env:COMPUTERNAME
+        [string[]]$ComputerName = $env:COMPUTERNAME,
+
+        [Parameter(Mandatory, ParameterSetName = 'CimSession')]
+        [ValidateNotNullOrEmpty()]
+        [Microsoft.Management.Infrastructure.CimSession[]]$CimSession
     )
 
     begin {
@@ -52,16 +62,21 @@ function Get-IDocPrinterInfo {
     }
 
     process {
-        foreach ($computer in $ComputerName) {
+        if ($PSCmdlet.ParameterSetName -eq 'CimSession') {
+            $target = @{ CimSession = $CimSession }
+        }
+        else {
+            $target = @{ ComputerName = $ComputerName }
+        }
 
-            Write-Verbose "Printers ophalen van $computer"
+        $results = Invoke-IDocCimQuery -ClassName Win32_Printer @target
 
-            $cimParams = New-IDocCimParameter -ComputerName $computer
+        foreach ($result in $results) {
 
-            try {
-                $printers = Get-CimInstance -ClassName Win32_Printer @cimParams
+            $computer = $result.ComputerName
 
-                foreach ($printer in $printers) {
+            if (-not $result.Error) {
+                foreach ($printer in $result.Instances) {
 
                     # Het getal opzoeken in de tabel; staat het er niet in, dan 'Onbekend'.
                     $code = [int]$printer.PrinterStatus
@@ -85,8 +100,8 @@ function Get-IDocPrinterInfo {
                     }
                 }
             }
-            catch {
-                Write-Warning "Kon printers van $computer niet ophalen: $($_.Exception.Message)"
+            else {
+                Write-Warning "Kon printers van $computer niet ophalen: $($result.Error)"
 
                 [PSCustomObject]@{
                     ComputerName  = $computer
@@ -97,7 +112,7 @@ function Get-IDocPrinterInfo {
                     Shared        = $null
                     ShareName     = $null
                     PrinterStatus = $null
-                    Error         = $_.Exception.Message
+                    Error         = $result.Error
                 }
             }
         }

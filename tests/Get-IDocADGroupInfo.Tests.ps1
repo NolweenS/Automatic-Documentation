@@ -12,15 +12,15 @@ BeforeAll {
     # Stubs voor de AD-commando's, zoals in Get-IDocADUserInfo.Tests.ps1.
     $script:stubs = @()
     if (-not (Get-Command -Name Get-ADComputer -ErrorAction SilentlyContinue)) {
-        function global:Get-ADComputer { [CmdletBinding()] param($Filter, $Properties, $SearchBase) }
+        function global:Get-ADComputer { [CmdletBinding()] param($Filter, $Properties, $SearchBase, [System.Management.Automation.PSCredential]$Credential) }
         $script:stubs += 'Get-ADComputer'
     }
     if (-not (Get-Command -Name Get-ADUser -ErrorAction SilentlyContinue)) {
-        function global:Get-ADUser { [CmdletBinding()] param($Filter, $Properties, $SearchBase) }
+        function global:Get-ADUser { [CmdletBinding()] param($Filter, $Properties, $SearchBase, [System.Management.Automation.PSCredential]$Credential) }
         $script:stubs += 'Get-ADUser'
     }
     if (-not (Get-Command -Name Get-ADGroup -ErrorAction SilentlyContinue)) {
-        function global:Get-ADGroup { [CmdletBinding()] param($Filter, $Properties, $SearchBase) }
+        function global:Get-ADGroup { [CmdletBinding()] param($Filter, $Properties, $SearchBase, [System.Management.Automation.PSCredential]$Credential) }
         $script:stubs += 'Get-ADGroup'
     }
 
@@ -80,6 +80,20 @@ Describe 'Get-IDocADGroupInfo' {
 
         It 'vraagt de gebruikers maar een keer op, niet per groep' {
             Should -Invoke -ModuleName InfraDoc Get-ADUser -Scope Context -Times 1 -Exactly
+        }
+    }
+
+    Context 'Met -Credential' {
+
+        It 'geeft het account door aan Get-ADGroup en Get-ADUser' {
+            Mock -ModuleName InfraDoc Get-ADGroup -MockWith { }
+            Mock -ModuleName InfraDoc Get-ADUser -MockWith { }
+            # Een account zonder echt wachtwoord: een lege SecureString volstaat.
+            $testAccount = [System.Management.Automation.PSCredential]::new('LAB\testbeheerder', [System.Security.SecureString]::new())
+
+            Get-IDocADGroupInfo -Credential $testAccount
+            Should -Invoke -ModuleName InfraDoc Get-ADGroup -Times 1 -Exactly -ParameterFilter { $Credential.UserName -eq 'LAB\testbeheerder' }
+            Should -Invoke -ModuleName InfraDoc Get-ADUser -Times 1 -Exactly -ParameterFilter { $Credential.UserName -eq 'LAB\testbeheerder' }
         }
     }
 

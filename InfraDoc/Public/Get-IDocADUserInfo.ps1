@@ -14,6 +14,10 @@ function Get-IDocADUserInfo {
     .PARAMETER SearchBase
         Optioneel: zoek enkel in deze OU, bv. 'OU=HR,DC=lab,DC=local'.
 
+    .PARAMETER Credential
+        Optioneel: een ander account voor Active Directory. Standaard het
+        account waarmee je aangemeld bent.
+
     .EXAMPLE
         Get-IDocADUserInfo
 
@@ -37,7 +41,11 @@ function Get-IDocADUserInfo {
     [OutputType([PSCustomObject])]
     param(
         [ValidateNotNullOrEmpty()]
-        [string]$SearchBase
+        [string]$SearchBase,
+
+        [System.Management.Automation.PSCredential]
+        [System.Management.Automation.Credential()]
+        $Credential
     )
 
     Assert-IDocADModule
@@ -50,6 +58,10 @@ function Get-IDocADUserInfo {
     }
     if ($SearchBase) {
         $adParams.SearchBase = $SearchBase
+    }
+    # -Credential enkel meegeven als het ingevuld is.
+    if ($Credential) {
+        $adParams.Credential = $Credential
     }
 
     Write-Verbose 'Gebruikers ophalen uit Active Directory'

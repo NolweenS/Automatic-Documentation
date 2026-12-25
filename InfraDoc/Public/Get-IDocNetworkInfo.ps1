@@ -13,6 +13,11 @@
 
     .PARAMETER ComputerName
         De naam van een of meer computers. Standaard de lokale computer.
+        De computers worden een na een bevraagd.
+
+    .PARAMETER CimSession
+        Een of meer open CIM-sessies (uit New-CimSession). Alle servers worden
+        in een keer bevraagd: zo werkt Invoke-IDocDocumentation.
 
     .EXAMPLE
         Get-IDocNetworkInfo
@@ -28,29 +33,39 @@
         PSCustomObject met ComputerName, Status, Adapter, IPv4, SubnetMask,
         Gateway, DNSServers, DHCP, MAC en Error.
     #>
-    [CmdletBinding()]
+    # Twee manieren van aanroepen: met namen of met sessies (zie Get-IDocSystemInfo).
+    [CmdletBinding(DefaultParameterSetName = 'ComputerName')]
     [OutputType([PSCustomObject])]
     param(
-        [Parameter(ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [Parameter(ParameterSetName = 'ComputerName', ValueFromPipeline, ValueFromPipelineByPropertyName)]
         [Alias('Name')]
         [ValidateNotNullOrEmpty()]
-        [string[]]$ComputerName = $env:COMPUTERNAME
+        [string[]]$ComputerName = $env:COMPUTERNAME,
+
+        [Parameter(Mandatory, ParameterSetName = 'CimSession')]
+        [ValidateNotNullOrEmpty()]
+        [Microsoft.Management.Infrastructure.CimSession[]]$CimSession
     )
 
     process {
-        foreach ($computer in $ComputerName) {
+        if ($PSCmdlet.ParameterSetName -eq 'CimSession') {
+            $target = @{ CimSession = $CimSession }
+        }
+        else {
+            $target = @{ ComputerName = $ComputerName }
+        }
 
-            Write-Verbose "Netwerkinstellingen ophalen van $computer"
+        # Enkel netwerkkaarten die een IP-adres hebben.
+        # Zonder deze filter krijg je ook tientallen virtuele en
+        # uitgeschakelde adapters zonder adres.
+        $results = Invoke-IDocCimQuery -ClassName Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True' @target
 
-            $cimParams = New-IDocCimParameter -ComputerName $computer
+        foreach ($result in $results) {
 
-            try {
-                # Enkel netwerkkaarten die een IP-adres hebben.
-                # Zonder deze filter krijg je ook tientallen virtuele en
-                # uitgeschakelde adapters zonder adres.
-                $adapters = Get-CimInstance -ClassName Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True' @cimParams
+            $computer = $result.ComputerName
 
-                foreach ($adapter in $adapters) {
+            if (-not $result.Error) {
+                foreach ($adapter in $result.Instances) {
 
                     # IPAddress is een lijst met IPv4- en IPv6-adressen.
                     # IPv6-adressen bevatten een dubbele punt, IPv4-adressen niet.
@@ -73,8 +88,8 @@
                     }
                 }
             }
-            catch {
-                Write-Warning "Kon netwerkinstellingen van $computer niet ophalen: $($_.Exception.Message)"
+            else {
+                Write-Warning "Kon netwerkinstellingen van $computer niet ophalen: $($result.Error)"
 
                 [PSCustomObject]@{
                     ComputerName = $computer
@@ -86,7 +101,7 @@
                     DNSServers   = $null
                     DHCP         = $null
                     MAC          = $null
-                    Error        = $_.Exception.Message
+                    Error        = $result.Error
                 }
             }
         }

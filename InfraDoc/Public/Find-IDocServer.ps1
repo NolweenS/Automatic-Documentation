@@ -20,6 +20,10 @@ function Find-IDocServer {
     .PARAMETER IncludeDisabled
         Toon ook uitgeschakelde computeraccounts.
 
+    .PARAMETER Credential
+        Optioneel: een ander account voor Active Directory. Standaard het
+        account waarmee je aangemeld bent.
+
     .EXAMPLE
         Find-IDocServer
 
@@ -46,7 +50,13 @@ function Find-IDocServer {
         [ValidateNotNullOrEmpty()]
         [string]$SearchBase,
 
-        [switch]$IncludeDisabled
+        [switch]$IncludeDisabled,
+
+        # [Credential()]: je mag ook enkel een gebruikersnaam geven, dan vraagt
+        # PowerShell zelf het wachtwoord.
+        [System.Management.Automation.PSCredential]
+        [System.Management.Automation.Credential()]
+        $Credential
     )
 
     # Controle vooraf: zonder de ActiveDirectory-module kan deze functie niets.
@@ -59,7 +69,7 @@ function Find-IDocServer {
         $filter += " -and Enabled -eq 'True'"
     }
 
-    # Splatting, zodat -SearchBase enkel meegaat als hij ingevuld is.
+    # Splatting, zodat -SearchBase en -Credential enkel meegaan als ze ingevuld zijn.
     $adParams = @{
         Filter      = $filter
         Properties  = 'OperatingSystem', 'IPv4Address', 'LastLogonDate', 'DNSHostName'
@@ -67,6 +77,9 @@ function Find-IDocServer {
     }
     if ($SearchBase) {
         $adParams.SearchBase = $SearchBase
+    }
+    if ($Credential) {
+        $adParams.Credential = $Credential
     }
 
     Write-Verbose "Servers zoeken in Active Directory met filter: $filter"

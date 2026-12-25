@@ -7,6 +7,17 @@ param()
 
 BeforeAll {
     Import-Module "$PSScriptRoot\..\InfraDoc\InfraDoc.psd1" -Force
+    . "$PSScriptRoot\TestHelper.ps1"
+
+    # Echte sessie-objecten, maar zonder verbinding (-SkipTestConnection), voor
+    # alle servernamen in deze tests. De mock van New-CimSession geeft de
+    # sessies terug van de servers waarvoor hij aangeroepen wordt.
+    $script:fakeSessions = @(New-CimSession -ComputerName 'FS01', 'SRV01', 'OUD-SRV', $env:COMPUTERNAME -SkipTestConnection)
+}
+
+AfterAll {
+    # Hier is Remove-CimSession niet gemockt: de mock geldt enkel binnen de module.
+    $script:fakeSessions | Remove-CimSession
 }
 
 Describe 'Invoke-IDocDocumentation' {
@@ -48,6 +59,12 @@ Describe 'Invoke-IDocDocumentation' {
         Mock -ModuleName InfraDoc Get-IDocLatestSnapshot -MockWith { }
         Mock -ModuleName InfraDoc Compare-IDocSnapshot -MockWith { }
         Mock -ModuleName InfraDoc Save-IDocSnapshot -MockWith { }
+
+        # Sessies: een sessie voor elke gevraagde server, en sluiten doet niets.
+        Mock -ModuleName InfraDoc New-CimSession -MockWith {
+            $script:fakeSessions | Where-Object { $ComputerName -contains $_.ComputerName }
+        }
+        Mock -ModuleName InfraDoc Remove-CimSession -MockWith { }
     }
 
     Context 'Met -ComputerName' {
@@ -65,9 +82,15 @@ Describe 'Invoke-IDocDocumentation' {
             $result.Servers.Status | Should -Not -Contain 'Onbereikbaar'
         }
 
-        It 'roept de collectors aan met beide servers' {
-            Should -Invoke -ModuleName InfraDoc Get-IDocSystemInfo -Scope Context -ParameterFilter {
-                ($ComputerName -join ',') -eq 'FS01,SRV01'
+        It 'roept de collectors een keer aan, met de sessies van beide servers' {
+            Should -Invoke -ModuleName InfraDoc Get-IDocSystemInfo -Scope Context -Times 1 -Exactly -ParameterFilter {
+                ((@($CimSession.ComputerName) | Sort-Object) -join ',') -eq 'FS01,SRV01'
+            }
+        }
+
+        It 'sluit de sessies op het einde' {
+            Should -Invoke -ModuleName InfraDoc Remove-CimSession -Scope Context -Times 1 -Exactly -ParameterFilter {
+                $CimSession.Count -eq 2
             }
         }
 
@@ -101,7 +124,7 @@ Describe 'Invoke-IDocDocumentation' {
 
         It 'roept de collectors niet aan voor de onbereikbare server' {
             Should -Invoke -ModuleName InfraDoc Get-IDocSystemInfo -Scope Context -Times 0 -Exactly -ParameterFilter {
-                $ComputerName -contains 'OUD-SRV'
+                $CimSession.ComputerName -contains 'OUD-SRV'
             }
         }
     }
@@ -196,6 +219,139 @@ Describe 'Invoke-IDocDocumentation' {
 
         It 'geeft een waarschuwing' {
             Should -Invoke -ModuleName InfraDoc Write-Warning -Scope Context
+        }
+    }
+
+    Context 'Een server waarvoor geen sessie lukt' {
+
+        BeforeAll {
+            # Test-WSMan lukt voor beide, maar de sessie enkel voor FS01.
+            # Met 2>&1 komen de fouten tussen de uitvoer (zie TestHelper.ps1).
+            Mock -ModuleName InfraDoc New-CimSession -MockWith {
+                $script:fakeSessions | Where-Object ComputerName -eq 'FS01'
+                Get-TestCimError -ComputerName 'SRV01' -Message 'Access is denied'
+            }
+
+            $result = Invoke-IDocDocumentation -ComputerName 'FS01', 'SRV01'
+        }
+
+        It 'markeert die server als Onbereikbaar, met de melding' {
+            $srv01 = $result.Servers | Where-Object Name -eq 'SRV01'
+            $srv01.Status | Should -Be 'Onbereikbaar'
+            $srv01.Error | Should -Be 'Access is denied'
+        }
+
+        It 'documenteert de andere server toch' {
+            ($result.Servers | Where-Object Name -eq 'FS01').Status | Should -Be 'OK'
+            Should -Invoke -ModuleName InfraDoc Get-IDocSystemInfo -Scope Context -Times 1 -Exactly -ParameterFilter {
+                ($CimSession.ComputerName -join ',') -eq 'FS01'
+            }
+        }
+    }
+
+    Context 'De eigen computer' {
+
+        BeforeAll {
+            $result = Invoke-IDocDocumentation -ComputerName $env:COMPUTERNAME
+        }
+
+        It 'opent een sessie via DCOM, zodat geen WinRM nodig is' {
+            Should -Invoke -ModuleName InfraDoc New-CimSession -Scope Context -Times 1 -Exactly -ParameterFilter {
+                "$($SessionOption.GetType().Name)" -eq 'DComSessionOptions'
+            }
+        }
+
+        It 'test WinRM niet voor de eigen computer' {
+            Should -Invoke -ModuleName InfraDoc Test-WSMan -Scope Context -Times 0 -Exactly
+        }
+    }
+
+    Context 'ThrottleLimit' {
+
+        BeforeAll {
+            # ThrottleLimit 1: de collectors krijgen de sessies een voor een.
+            Mock -ModuleName InfraDoc Get-IDocConfig -MockWith {
+                [PSCustomObject]@{ LogPath = 'TestDrive:\Logs'; SnapshotPath = 'TestDrive:\Snapshots'; ComputerName = @(); SearchBase = ''; StaleLogonDays = 90; ThrottleLimit = 1 }
+            }
+
+            $result = Invoke-IDocDocumentation -ComputerName 'FS01', 'SRV01'
+        }
+
+        It 'geeft de sessies in groepjes van ThrottleLimit door' {
+            Should -Invoke -ModuleName InfraDoc Get-IDocSystemInfo -Scope Context -Times 2 -Exactly -ParameterFilter {
+                $CimSession.Count -eq 1
+            }
+        }
+    }
+
+    Context 'Een fout tijdens de documentatie' {
+
+        BeforeAll {
+            Mock -ModuleName InfraDoc Get-IDocWarning -MockWith { throw 'Er ging iets mis' }
+        }
+
+        It 'geeft de fout door' {
+            { Invoke-IDocDocumentation -ComputerName 'FS01' } | Should -Throw -ExpectedMessage 'Er ging iets mis'
+        }
+
+        It 'sluit de sessies toch' {
+            Should -Invoke -ModuleName InfraDoc Remove-CimSession -Scope Context -Times 1 -Exactly
+        }
+    }
+
+    Context 'Met -Credential' {
+
+        BeforeAll {
+            # Een account zonder echt wachtwoord: een lege SecureString volstaat.
+            $testAccount = [System.Management.Automation.PSCredential]::new('LAB\testbeheerder', [System.Security.SecureString]::new())
+
+            # Zonder -ComputerName: zo wordt ook Find-IDocServer aangeroepen.
+            Mock -ModuleName InfraDoc Find-IDocServer -MockWith {
+                [PSCustomObject]@{ Name = 'FS01'; DaysSinceLogon = 1 }
+            }
+
+            $result = Invoke-IDocDocumentation -Credential $testAccount
+        }
+
+        It 'geeft het account door aan Find-IDocServer' {
+            Should -Invoke -ModuleName InfraDoc Find-IDocServer -Scope Context -ParameterFilter { $Credential.UserName -eq 'LAB\testbeheerder' }
+        }
+
+        It 'geeft het account door aan Test-WSMan, met -Authentication Default' {
+            Should -Invoke -ModuleName InfraDoc Test-WSMan -Scope Context -ParameterFilter {
+                $Credential.UserName -eq 'LAB\testbeheerder' -and $Authentication -eq 'Default'
+            }
+        }
+
+        It 'geeft het account door aan New-CimSession' {
+            Should -Invoke -ModuleName InfraDoc New-CimSession -Scope Context -ParameterFilter { $Credential.UserName -eq 'LAB\testbeheerder' }
+        }
+
+        It 'geeft het account door aan de AD-collectors' {
+            Should -Invoke -ModuleName InfraDoc Get-IDocADUserInfo -Scope Context -ParameterFilter { $Credential.UserName -eq 'LAB\testbeheerder' }
+            Should -Invoke -ModuleName InfraDoc Get-IDocADGroupInfo -Scope Context -ParameterFilter { $Credential.UserName -eq 'LAB\testbeheerder' }
+        }
+
+        It 'bewaart het account niet in het resultaat' {
+            $result.PSObject.Properties.Name | Should -Not -Contain 'Credential'
+        }
+    }
+
+    Context 'Zonder -Credential' {
+
+        BeforeAll {
+            Mock -ModuleName InfraDoc Find-IDocServer -MockWith {
+                [PSCustomObject]@{ Name = 'FS01'; DaysSinceLogon = 1 }
+            }
+
+            $result = Invoke-IDocDocumentation
+        }
+
+        It 'geeft geen -Credential door: dan geldt het eigen account' {
+            Should -Invoke -ModuleName InfraDoc Find-IDocServer -Scope Context -Times 0 -Exactly -ParameterFilter { $null -ne $Credential }
+            Should -Invoke -ModuleName InfraDoc Test-WSMan -Scope Context -Times 0 -Exactly -ParameterFilter { $null -ne $Credential }
+            Should -Invoke -ModuleName InfraDoc New-CimSession -Scope Context -Times 0 -Exactly -ParameterFilter { $null -ne $Credential }
+            Should -Invoke -ModuleName InfraDoc Get-IDocADUserInfo -Scope Context -Times 0 -Exactly -ParameterFilter { $null -ne $Credential }
         }
     }
 
